@@ -885,9 +885,10 @@ The derived objects can safely be rebuilt from the raw data.
 
 `solar_analysis.py` starts with a database integrity check showing row counts,
 duplicate timestamps, storage size, recent daily coverage, extraction history,
-and the 15 largest timestamp gaps. Gap durations use `HH:MM:SS`; storage is
-shown in megabytes (MB). Run `python3 solar_analysis.py --check-only` to perform
-the check without rebuilding the analysis tables.
+and up to 15 largest timestamp gaps longer than five minutes. Gap durations use
+`HH:MM:SS`; storage is shown in megabytes (MB). Run
+`python3 solar_analysis.py --check-only` to perform the check without rebuilding
+the analysis tables.
 
 ---
 

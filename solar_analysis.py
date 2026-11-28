@@ -160,6 +160,7 @@ def print_database_check(con):
         SELECT previous, timestamp_sast, {rounded_gap} AS gap_seconds
         FROM ordered
         WHERE previous IS NOT NULL
+          AND {gap_seconds} > 300
         ORDER BY gap_seconds DESC
         LIMIT 15
     """).fetchall()
