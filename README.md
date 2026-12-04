@@ -6,6 +6,28 @@ electricity-consumption data from the Tuya smart meter.
 The project is intended to become the measured-load foundation for the new-house
 solar, inverter and battery design.
 
+## Solar dashboard
+
+`solar_web.py` serves a read-only dashboard for devices on the home network. It
+shows a rolling 24-hour power chart (geyser, rest of house, or both), daily
+energy for a selectable month, and monthly energy totals. The charts use the
+existing blue/orange series colors; geyser readings below 20 W are treated as
+zero, matching the analysis scripts. It refreshes live power every 30 seconds.
+
+Run it on the Mac mini from this project directory:
+
+```bash
+./.venv/bin/python solar_web.py
+```
+
+Then open `http://<mac-mini-ip>:8080` on a device connected to the home
+network. The server binds to the LAN interfaces and has no login, so do not
+forward port 8080 from the internet. `SOLAR_WEB_PORT` and `SOLAR_WEB_HOST` can
+override the port and bind address. It uses the existing `[database]` settings
+in `config.ini` and the read-only database connector; the daily and monthly
+charts use `daily_load_summary`, so run `solar_analysis.py` on its normal
+schedule to keep those summaries current.
+
 ---
 
 ## 1. Project overview

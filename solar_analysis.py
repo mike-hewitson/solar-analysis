@@ -136,7 +136,7 @@ def print_database_check(con):
             f"{row[4]:>24} {row[5]:>24}"
         )
 
-    print("\nLargest timestamp gaps:")
+    print("\nLargest timestamp gaps (> 5 mins):")
     print("-" * 78)
     if database_backend() in {"postgres", "postgresql"}:
         gap_seconds = (
