@@ -10,23 +10,66 @@ solar, inverter and battery design.
 
 `solar_web.py` serves a read-only dashboard for devices on the home network. It
 shows a rolling 24-hour power chart (geyser, rest of house, or both), daily
-energy for a selectable month, and monthly energy totals. The charts use the
+energy for a selectable month, and monthly energy totals. Its Summary page
+shows average use across complete days, the geyser share, peak daily total and
+rest-of-house power, latest reading and database coverage. Live power is shown
+as stacked per-minute average bars like the emailed plot. Hovering a live,
+daily or monthly bar shows geyser, non-geyser and total values. The charts use the
 existing blue/orange series colors; geyser readings below 20 W are treated as
-zero, matching the analysis scripts. It refreshes live power every 30 seconds.
+zero, matching the analysis scripts. It refreshes live power every 30 seconds
+and adapts to phone, tablet and desktop screens. The daily chart omits the
+current Johannesburg calendar day because its summary is still incomplete.
 
-Run it on the Mac mini from this project directory:
+Copy the dashboard files from the project checkout to the Pi-hole mini (or the
+Mac mini that hosts the database), then start it from the project directory.
+For the Pi-hole host, run these from the project folder on your Mac:
 
 ```bash
+scp solar_web.py piholeadmin@pihole:~/solar-health-check/
+scp -r solar_web piholeadmin@pihole:~/solar-health-check/
+scp systemd/solar-web.service piholeadmin@pihole:~/solar-health-check/systemd/
+```
+
+After copying dashboard updates, restart the service on the mini:
+
+```bash
+sudo systemctl restart solar-web.service
+```
+
+Then, in the SSH session on the mini:
+
+```bash
+cd ~/solar-health-check
 ./.venv/bin/python solar_web.py
 ```
 
-Then open `http://<mac-mini-ip>:8080` on a device connected to the home
+Open `http://<mini-ip>:8080` on a device connected to the home
 network. The server binds to the LAN interfaces and has no login, so do not
 forward port 8080 from the internet. `SOLAR_WEB_PORT` and `SOLAR_WEB_HOST` can
 override the port and bind address. It uses the existing `[database]` settings
 in `config.ini` and the read-only database connector; the daily and monthly
 charts use `daily_load_summary`, so run `solar_analysis.py` on its normal
 schedule to keep those summaries current.
+
+To keep the dashboard running in the background and start it after a reboot,
+stop any foreground dashboard process first (press Ctrl-C in its terminal),
+then install and enable its systemd service on the Pi-hole mini:
+
+```bash
+sudo install -m 644 ~/solar-health-check/systemd/solar-web.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now solar-web.service
+sudo systemctl status solar-web.service --no-pager -l
+```
+
+The service uses port 8081, restarts if it exits, and logs to the systemd
+journal. View its recent log with:
+
+```bash
+sudo journalctl -u solar-web.service -n 50 --no-pager
+```
+
+Open `http://<mini-ip>:8081` on the home network.
 
 ---
 

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""LAN-only dashboard for the household solar meter database."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+from solar_db import connect_database, sql_placeholder
+
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "solar_web"
+TZ = ZoneInfo("Africa/Johannesburg")
+THRESHOLD_W = 20.0
+
+
+def as_float(value):
+    return float(value) if value is not None else 0.0
+
+
+def live_data():
+    now = datetime.now(TZ)
+    start = now - timedelta(hours=24)
+    con = connect_database(readonly=True)
+    try:
+        rows = con.execute(
+            f"""SELECT timestamp_sast, power_a_w, power_b_w
+                FROM meter_readings
+                WHERE timestamp_sast >= {sql_placeholder()}
+                ORDER BY timestamp_sast""",
+            (start.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds"),),
+        ).fetchall()
+    finally:
+        con.close()
+
+    start_minute = math.floor(start.timestamp() / 60)
+    end_minute = math.floor(now.timestamp() / 60)
+    minute_totals = {}
+    for row in rows:
+        stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=TZ)
+        geyser = max(0.0, as_float(row[2]))
+        if geyser < THRESHOLD_W:
+            geyser = 0.0
+        total = max(0.0, as_float(row[1]))
+        minute = math.floor(stamp.timestamp() / 60)
+        sums = minute_totals.setdefault(minute, [0.0, 0.0, 0])
+        sums[0] += geyser
+        sums[1] += max(0.0, total - geyser)
+        sums[2] += 1
+
+    # Keep an empty entry for minutes without readings so data gaps stay visible.
+    points = []
+    for minute in range(start_minute, end_minute + 1):
+        values = minute_totals.get(minute)
+        count = values[2] if values else 0
+        points.append({
+            "geyser": round(values[0] / count / 1000, 3) if count else None,
+            "house": round(values[1] / count / 1000, 3) if count else None,
+            "count": count,
+        })
+    return {"points": points, "updated": now.isoformat(), "start": start.isoformat()}
+
+
+def daily_data(month=None):
+    con = connect_database(readonly=True)
+    try:
+        dates = con.execute("SELECT DISTINCT reading_date FROM daily_load_summary ORDER BY reading_date").fetchall()
+        months = sorted({str(row[0])[:7] for row in dates})
+        if not month:
+            month = months[-1] if months else datetime.now(TZ).strftime("%Y-%m")
+        # Date strings sort lexically; use an exclusive first day of next month.
+        year, mon = map(int, month.split("-"))
+        next_month = f"{year + (mon == 12):04d}-{1 if mon == 12 else mon + 1:02d}-01"
+        rows = con.execute(
+            f"""SELECT reading_date, total_energy_kwh, geyser_energy_kwh,
+                       non_geyser_energy_kwh, is_complete_day
+                FROM daily_load_summary
+                WHERE reading_date >= {sql_placeholder()} AND reading_date < {sql_placeholder()}
+                ORDER BY reading_date""",
+            (f"{month}-01", next_month),
+        ).fetchall()
+        today_sast = datetime.now(TZ).date().isoformat()
+        rows = [row for row in rows if str(row[0]) < today_sast]
+        monthly_rows = con.execute(
+            """SELECT substr(reading_date, 1, 7) AS month,
+                      SUM(total_energy_kwh), SUM(geyser_energy_kwh),
+                      SUM(non_geyser_energy_kwh), COUNT(*), SUM(is_complete_day)
+               FROM daily_load_summary GROUP BY substr(reading_date, 1, 7) ORDER BY month"""
+        ).fetchall()
+    finally:
+        con.close()
+    return {
+        "month": month,
+        "months": months,
+        "days": [{"date": str(r[0]), "total": as_float(r[1]), "geyser": as_float(r[2]),
+                  "house": as_float(r[3]), "complete": bool(r[4])} for r in rows],
+        "monthly": [{"month": str(r[0]), "total": as_float(r[1]), "geyser": as_float(r[2]),
+                     "house": as_float(r[3]), "days": int(r[4]), "complete_days": int(r[5])} for r in monthly_rows],
+    }
+
+
+def summary_data():
+    con = connect_database(readonly=True)
+    try:
+        coverage = con.execute(
+            "SELECT MIN(timestamp_sast), MAX(timestamp_sast), COUNT(*) FROM meter_readings"
+        ).fetchone()
+        daily = con.execute(
+            """SELECT reading_date, total_energy_kwh, geyser_energy_kwh,
+                      non_geyser_energy_kwh, peak_total_power_w, peak_non_geyser_power_w,
+                      is_complete_day
+               FROM daily_load_summary ORDER BY reading_date"""
+        ).fetchall()
+    finally:
+        con.close()
+    complete = [r for r in daily if bool(r[6])]
+    total = sum(as_float(r[1]) for r in complete)
+    geyser = sum(as_float(r[2]) for r in complete)
+    house = sum(as_float(r[3]) for r in complete)
+    n = len(complete)
+    peak_total = max(daily, key=lambda r: as_float(r[4]), default=None)
+    peak_house = max(daily, key=lambda r: as_float(r[5]), default=None)
+    return {
+        "complete_days": n,
+        "avg_total_kwh": total / n if n else 0,
+        "avg_geyser_kwh": geyser / n if n else 0,
+        "avg_house_kwh": house / n if n else 0,
+        "geyser_share_pct": 100 * geyser / total if total else 0,
+        "peak_total_w": as_float(peak_total[4]) if peak_total else 0,
+        "peak_total_date": str(peak_total[0]) if peak_total else None,
+        "peak_house_w": as_float(peak_house[5]) if peak_house else 0,
+        "peak_house_date": str(peak_house[0]) if peak_house else None,
+        "first_reading": str(coverage[0]) if coverage and coverage[0] else None,
+        "latest_reading": str(coverage[1]) if coverage and coverage[1] else None,
+        "reading_count": int(coverage[2]) if coverage else 0,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        try:
+            if parsed.path == "/api/live":
+                self.send_json(live_data())
+            elif parsed.path == "/api/usage":
+                month = parse_qs(parsed.query).get("month", [None])[0]
+                self.send_json(daily_data(month))
+            elif parsed.path == "/api/summary":
+                self.send_json(summary_data())
+            elif parsed.path == "/" or parsed.path == "/index.html":
+                self.send_file(WEB / "index.html", "text/html; charset=utf-8")
+            elif parsed.path in ("/style.css", "/app.js"):
+                name = parsed.path.lstrip("/")
+                mime = "text/css; charset=utf-8" if name.endswith("css") else "text/javascript; charset=utf-8"
+                self.send_file(WEB / name, mime)
+            else:
+                self.send_error(404)
+        except Exception as exc:
+            self.send_json({"error": str(exc)}, 500)
+
+    def send_json(self, data, status=200):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, mime):
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        print(f"[{self.log_date_time_string()}] {fmt % args}")
+
+
+if __name__ == "__main__":
+    host = os.environ.get("SOLAR_WEB_HOST", "0.0.0.0")
+    port = int(os.environ.get("SOLAR_WEB_PORT", "8080"))
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Solar dashboard listening on http://{host}:{port}")
+    server.serve_forever()

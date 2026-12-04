@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f8">
+  <title>Home energy · Solar</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div><div class="eyebrow">HOME ENERGY</div><h1>Solar dashboard</h1></div>
+      <div class="status"><i id="statusDot"></i><span id="statusText">Connecting…</span></div>
+    </header>
+    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button></nav>
+
+    <div id="dashboardPage">
+    <section class="panel live-panel">
+      <div class="section-head">
+        <div><div class="eyebrow">LIVE POWER</div><h2>Last 24 hours · per-minute average</h2><p id="liveUpdated">Waiting for readings</p></div>
+        <div class="segmented" role="group" aria-label="Power series">
+          <button data-mode="geyser">Geyser</button><button data-mode="house">Rest of house</button><button class="selected" data-mode="both">Both</button>
+        </div>
+      </div>
+      <div class="chart-wrap live-chart"><canvas id="liveChart" aria-label="Rolling 24 hour power chart"></canvas><div class="chart-tooltip" aria-hidden="true"></div></div>
+      <div class="legend"><span><i class="orange"></i>Geyser</span><span><i class="blue"></i>Rest of house</span></div>
+    </section>
+
+    <div class="lower-grid">
+      <section class="panel">
+        <div class="section-head compact">
+          <div><div class="eyebrow">DAILY ENERGY</div><h2>Usage by day</h2><p>Stacked electricity use · kWh</p></div>
+          <label class="month-select"><span class="sr-only">Select month</span><select id="monthSelect"></select></label>
+        </div>
+        <div class="chart-wrap daily-chart"><canvas id="dailyChart" aria-label="Daily energy usage for selected month"></canvas><div class="chart-tooltip" aria-hidden="true"></div></div>
+        <div class="legend"><span><i class="orange"></i>Geyser</span><span><i class="blue"></i>Rest of house</span></div>
+      </section>
+      <section class="panel">
+        <div class="section-head compact">
+          <div><div class="eyebrow">MONTHLY ENERGY</div><h2>Usage by month</h2><p>Stacked electricity use · kWh</p></div>
+        </div>
+        <div class="chart-wrap monthly-chart"><canvas id="monthlyChart" aria-label="Monthly energy usage"></canvas><div class="chart-tooltip" aria-hidden="true"></div></div>
+        <div class="legend"><span><i class="orange"></i>Geyser</span><span><i class="blue"></i>Rest of house</span></div>
+      </section>
+    </div>
+    </div>
+
+    <section class="summary-page" id="summaryPage" hidden>
+      <div class="summary-intro"><div class="eyebrow">AT A GLANCE</div><h2>Household energy summary</h2><p>Typical daily energy is averaged over complete days only.</p></div>
+      <div class="metric-grid">
+        <article class="metric-card featured"><div class="eyebrow">AVERAGE DAILY USE</div><div class="metric-value"><span id="avgTotal">—</span><small>kWh / day</small></div><div class="split-values"><span><i class="orange"></i>Geyser <b id="avgGeyser">—</b></span><span><i class="blue"></i>Rest of house <b id="avgHouse">—</b></span></div></article>
+        <article class="metric-card"><div class="eyebrow">GEYSER SHARE</div><div class="metric-value"><span id="geyserShare">—</span><small>of daily use</small></div><div class="metric-note">Based on complete days</div></article>
+        <article class="metric-card"><div class="eyebrow">PEAK TOTAL POWER</div><div class="metric-value"><span id="peakTotal">—</span><small>kW</small></div><div class="metric-note" id="peakTotalDate">Highest daily peak</div></article>
+        <article class="metric-card"><div class="eyebrow">PEAK REST OF HOUSE</div><div class="metric-value"><span id="peakHouse">—</span><small>kW</small></div><div class="metric-note" id="peakHouseDate">Highest daily peak</div></article>
+        <article class="metric-card"><div class="eyebrow">LATEST READING</div><div class="metric-value date-value" id="latestReading">—</div><div class="metric-note">Most recent row in the meter database</div></article>
+        <article class="metric-card"><div class="eyebrow">DATABASE COVERAGE</div><div class="metric-value date-value" id="coverageRange">—</div><div class="metric-note"><span id="readingCount">—</span> readings · <span id="completeDays">—</span> complete days</div></article>
+      </div>
+    </section>
+    <footer>Read only · Data from the solar meter database <span id="error"></span></footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
