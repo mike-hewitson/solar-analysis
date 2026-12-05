@@ -123,6 +123,8 @@ def summary_data():
     finally:
         con.close()
     complete = [r for r in daily if bool(r[6])]
+    yesterday_date = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()
+    yesterday_row = next((r for r in daily if str(r[0]) == yesterday_date), None)
     total = sum(as_float(r[1]) for r in complete)
     geyser = sum(as_float(r[2]) for r in complete)
     house = sum(as_float(r[3]) for r in complete)
@@ -130,6 +132,12 @@ def summary_data():
     peak_total = max(daily, key=lambda r: as_float(r[4]), default=None)
     peak_house = max(daily, key=lambda r: as_float(r[5]), default=None)
     return {
+        "yesterday_date": yesterday_date,
+        "yesterday_has_data": yesterday_row is not None,
+        "yesterday_complete": bool(yesterday_row[6]) if yesterday_row else False,
+        "yesterday_total_kwh": as_float(yesterday_row[1]) if yesterday_row else None,
+        "yesterday_geyser_kwh": as_float(yesterday_row[2]) if yesterday_row else None,
+        "yesterday_house_kwh": as_float(yesterday_row[3]) if yesterday_row else None,
         "complete_days": n,
         "avg_total_kwh": total / n if n else 0,
         "avg_geyser_kwh": geyser / n if n else 0,
@@ -156,6 +164,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(daily_data(month))
             elif parsed.path == "/api/summary":
                 self.send_json(summary_data())
+            elif parsed.path == "/api/analysis":
+                path = ROOT / "solar report" / "solar dashboard analysis.json"
+                if not path.exists():
+                    self.send_json({"error": "Solar analysis data has not been generated yet. Run solar_report.py."}, 503)
+                else:
+                    self.send_json(json.loads(path.read_text()))
             elif parsed.path == "/" or parsed.path == "/index.html":
                 self.send_file(WEB / "index.html", "text/html; charset=utf-8")
             elif parsed.path in ("/style.css", "/app.js"):

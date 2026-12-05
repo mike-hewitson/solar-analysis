@@ -13,7 +13,7 @@
       <div><div class="eyebrow">HOME ENERGY</div><h1>Solar dashboard</h1></div>
       <div class="status"><i id="statusDot"></i><span id="statusText">Connecting…</span></div>
     </header>
-    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button></nav>
+    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button><button data-page="solarAnalysisPage">Solar Analysis</button></nav>
 
     <div id="dashboardPage">
     <section class="panel live-panel">
@@ -49,13 +49,27 @@
     <section class="summary-page" id="summaryPage" hidden>
       <div class="summary-intro"><div class="eyebrow">AT A GLANCE</div><h2>Household energy summary</h2><p>Typical daily energy is averaged over complete days only.</p></div>
       <div class="metric-grid">
-        <article class="metric-card featured"><div class="eyebrow">AVERAGE DAILY USE</div><div class="metric-value"><span id="avgTotal">—</span><small>kWh / day</small></div><div class="split-values"><span><i class="orange"></i>Geyser <b id="avgGeyser">—</b></span><span><i class="blue"></i>Rest of house <b id="avgHouse">—</b></span></div></article>
+        <div class="summary-feature-row">
+          <article class="metric-card featured"><div class="eyebrow">YESTERDAY'S USE</div><div class="metric-value"><span id="yesterdayTotal">—</span><small>kWh total</small></div><div class="split-values"><span><i class="orange"></i>Geyser <b id="yesterdayGeyser">—</b></span><span><i class="blue"></i>Rest of house <b id="yesterdayHouse">—</b></span></div><div class="metric-note" id="yesterdayNote">—</div></article>
+          <article class="metric-card featured"><div class="eyebrow">AVERAGE DAILY USE</div><div class="metric-value"><span id="avgTotal">—</span><small>kWh / day</small></div><div class="split-values"><span><i class="orange"></i>Geyser <b id="avgGeyser">—</b></span><span><i class="blue"></i>Rest of house <b id="avgHouse">—</b></span></div></article>
+        </div>
         <article class="metric-card"><div class="eyebrow">GEYSER SHARE</div><div class="metric-value"><span id="geyserShare">—</span><small>of daily use</small></div><div class="metric-note">Based on complete days</div></article>
         <article class="metric-card"><div class="eyebrow">PEAK TOTAL POWER</div><div class="metric-value"><span id="peakTotal">—</span><small>kW</small></div><div class="metric-note" id="peakTotalDate">Highest daily peak</div></article>
         <article class="metric-card"><div class="eyebrow">PEAK REST OF HOUSE</div><div class="metric-value"><span id="peakHouse">—</span><small>kW</small></div><div class="metric-note" id="peakHouseDate">Highest daily peak</div></article>
         <article class="metric-card"><div class="eyebrow">LATEST READING</div><div class="metric-value date-value" id="latestReading">—</div><div class="metric-note">Most recent row in the meter database</div></article>
         <article class="metric-card"><div class="eyebrow">DATABASE COVERAGE</div><div class="metric-value date-value" id="coverageRange">—</div><div class="metric-note"><span id="readingCount">—</span> readings · <span id="completeDays">—</span> complete days</div></article>
       </div>
+    </section>
+    <section class="analysis-page" id="solarAnalysisPage" hidden>
+      <div class="summary-intro"><div class="eyebrow">LOAD PLANNING</div><h2>Solar Analysis</h2><p id="analysisUpdated">Rolling-average peaks and average energy by planning window.</p></div>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">ROLLING PEAK LOADS</div><h2>Top 3 average loads</h2><p>Distinct events · average power in kW</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Window</th><th>Rank</th><th>Start</th><th>End</th><th>Total</th><th>Geyser</th><th>Non-geyser</th></tr></thead><tbody id="rollingRows"></tbody></table></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">SOLAR PLANNING WINDOWS</div><h2>Average energy by window</h2><p>Sum of the average hourly energy profile · kWh/day</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Window</th><th>Total</th><th>Geyser</th><th>Non-geyser</th></tr></thead><tbody id="planningRows"></tbody></table></div>
+      </section>
     </section>
     <footer>Read only · Data from the solar meter database <span id="error"></span></footer>
   </main>

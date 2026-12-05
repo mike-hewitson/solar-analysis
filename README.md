@@ -12,13 +12,22 @@ solar, inverter and battery design.
 shows a rolling 24-hour power chart (geyser, rest of house, or both), daily
 energy for a selectable month, and monthly energy totals. Its Summary page
 shows average use across complete days, the geyser share, peak daily total and
-rest-of-house power, latest reading and database coverage. Live power is shown
+rest-of-house power, latest reading and database coverage, and yesterday's
+energy split. Live power is shown
 as stacked per-minute average bars like the emailed plot. Hovering a live,
 daily or monthly bar shows geyser, non-geyser and total values. The charts use the
 existing blue/orange series colors; geyser readings below 20 W are treated as
 zero, matching the analysis scripts. It refreshes live power every 30 seconds
-and adapts to phone, tablet and desktop screens. The daily chart omits the
+and adapts to phone, tablet and desktop screens. Live chart ticks show actual
+South African clock time. The daily chart omits the
 current Johannesburg calendar day because its summary is still incomplete.
+
+The **Solar Analysis** tab shows the three highest distinct 1-, 5- and
+15-minute rolling-average loads, plus average energy for the report's solar
+planning windows. `solar_report.py` writes these values to
+`solar report/solar dashboard analysis.json`; its existing daily report run
+refreshes that file. Run `./.venv/bin/python solar_report.py` once after
+deploying if you want the tab populated before the next scheduled report.
 
 Copy the dashboard files from the project checkout to the Pi-hole mini (or the
 Mac mini that hosts the database), then start it from the project directory.
@@ -27,6 +36,7 @@ For the Pi-hole host, run these from the project folder on your Mac:
 ```bash
 scp solar_web.py piholeadmin@pihole:~/solar-health-check/
 scp -r solar_web piholeadmin@pihole:~/solar-health-check/
+scp solar_report.py piholeadmin@pihole:~/solar-health-check/
 scp systemd/solar-web.service piholeadmin@pihole:~/solar-health-check/systemd/
 ```
 

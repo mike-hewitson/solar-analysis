@@ -21,6 +21,7 @@ from pathlib import Path
 import configparser
 import csv
 import calendar
+import json
 import statistics
 import sys
 from collections import defaultdict
@@ -35,6 +36,12 @@ import matplotlib.pyplot as plt
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 MONTHLY_REPORT_START = date(2026, 10, 1)
+PLANNING_WINDOWS = [
+    ("06:00–09:00", 6, 9),
+    ("09:00–15:00", 9, 15),
+    ("15:00–18:00", 15, 18),
+    ("09:00–17:00", 9, 17),
+]
 
 
 def fetch_data(con):
@@ -273,6 +280,41 @@ def summarize_monthly(daily):
         ))
 
     return results
+
+
+def write_dashboard_analysis(out_dir, peak_averages, hourly):
+    """Persist the report's rolling peaks and planning-window energy for the web UI."""
+    rolling = {}
+    for minutes in (1, 5, 15):
+        rolling[str(minutes)] = [
+            {
+                "rank": rank,
+                "start": event["start"].isoformat(sep=" ", timespec="seconds"),
+                "end": event["end"].isoformat(sep=" ", timespec="seconds"),
+                "total_kw": event["total_w"] / 1000,
+                "geyser_kw": event["geyser_w"] / 1000,
+                "house_kw": event["house_w"] / 1000,
+            }
+            for rank, event in enumerate(peak_averages.get(minutes, []), start=1)
+        ]
+
+    windows = []
+    for label, start, end in PLANNING_WINDOWS:
+        rows = [row for row in hourly if start <= row[0] < end]
+        windows.append({
+            "label": label,
+            "total_kwh": sum(row[5] or 0 for row in rows),
+            "geyser_kwh": sum(row[6] or 0 for row in rows),
+            "house_kwh": sum(row[7] or 0 for row in rows),
+        })
+
+    path = out_dir / "solar dashboard analysis.json"
+    path.write_text(json.dumps({
+        "updated_at": datetime.now(ZoneInfo("Africa/Johannesburg")).isoformat(timespec="seconds"),
+        "rolling_averages": rolling,
+        "planning_windows": windows,
+    }, indent=2) + "\n")
+    return path
 
 
 def export_csv(out_dir, daily, hourly, monthly):
@@ -527,16 +569,8 @@ def print_report(daily, hourly, monthly, peak_averages, peak_total_load):
 
 
     if hourly:
-        # Solar-planning windows.
-        windows = [
-            ("06:00–09:00", 6, 9),
-            ("09:00–15:00", 9, 15),
-            ("15:00–18:00", 15, 18),
-            ("09:00–17:00", 9, 17),
-        ]
-
         print("\nAverage hourly energy by planning window:")
-        for label, start, end in windows:
+        for label, start, end in PLANNING_WINDOWS:
             rows = [r for r in hourly if start <= r[0] < end]
             total = sum(r[5] or 0 for r in rows)
             geyser = sum(r[6] or 0 for r in rows)
@@ -567,6 +601,7 @@ def main():
     monthly_png = make_monthly_chart(out_dir, monthly)
 
     print_report(daily, hourly, monthly, peak_averages, peak_total_load)
+    dashboard_analysis = write_dashboard_analysis(out_dir, peak_averages, hourly)
 
     print("\nFiles created:")
     print(f"  {daily_png}")
@@ -575,6 +610,7 @@ def main():
     print(f"  {daily_csv}")
     print(f"  {hourly_csv}")
     print(f"  {monthly_csv}")
+    print(f"  {dashboard_analysis}")
     print()
 
 
