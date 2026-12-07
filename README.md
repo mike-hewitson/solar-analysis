@@ -13,21 +13,43 @@ shows a rolling 24-hour power chart (geyser, rest of house, or both), daily
 energy for a selectable month, and monthly energy totals. Its Summary page
 shows average use across complete days, the geyser share, peak daily total and
 rest-of-house power, latest reading and database coverage, and yesterday's
-energy split. Live power is shown
-as stacked per-minute average bars like the emailed plot. Hovering a live,
-daily or monthly bar shows geyser, non-geyser and total values. The charts use the
+energy split. Live power is shown as stacked per-minute average bars like the
+emailed plot. Hovering a live, daily or monthly bar shows geyser, non-geyser and
+total values. The charts use the
 existing blue/orange series colors; geyser readings below 20 W are treated as
 zero, matching the analysis scripts. It refreshes live power every 30 seconds
 and adapts to phone, tablet and desktop screens. Live chart ticks show actual
-South African clock time. The daily chart omits the
-current Johannesburg calendar day because its summary is still incomplete.
+South African clock time. The daily chart omits the current Johannesburg
+calendar day because its summary is still incomplete.
 
 The **Solar Analysis** tab shows the three highest distinct 1-, 5- and
-15-minute rolling-average loads, plus average energy for the report's solar
-planning windows. `solar_report.py` writes these values to
-`solar report/solar dashboard analysis.json`; its existing daily report run
-refreshes that file. Run `./.venv/bin/python solar_report.py` once after
-deploying if you want the tab populated before the next scheduled report.
+15-minute rolling-average loads, separated into groups by window, plus average
+energy for the report's solar planning windows. `solar_report.py` writes these
+values to `solar report/solar dashboard analysis.json`; its existing daily
+report run refreshes that file. Run `./.venv/bin/python solar_report.py` once
+after first deployment if you want the tab populated before the next scheduled
+report.
+
+The **PVGIS Analysis** tab shows the 2023 simulation's model inputs, Sankey
+flow, monthly and annual results, and ten worst 14-day periods ranked by grid
+import. Generate its data on the mini with
+`./.venv/bin/python solar_pvgis_simulation.py --year 2023`; this writes
+`solar report/pvgis/pvgis 2023 dashboard.json` and the matching Sankey image.
+The simulation needs a complete `daily_load_projection` table, normally
+created by `solar_usage_projection.py`. The monthly mini schedule refreshes
+the projection first, then runs the 2023 PVGIS and outage simulations. The simulator also
+needs `requests` installed in the project virtual environment; it is included
+in `requirements-postgres.txt`.
+
+The **Outage Simulation** tab shows the model inputs and the three worst 1-,
+2- and 3-day windows, ranked by unserved household energy. The primary
+resilience case starts each outage with a full battery. Results include PV,
+household load, unserved energy, battery state of charge and discretionary
+geyser heating. Generate its source data on the mini with
+`./.venv/bin/python solar_outage_simulation.py --year 2023`; the dashboard reads
+the `full battery` CSV in `solar report/outage simulation/`. This is a planning
+estimate based on historical PVGIS weather and projected load, not a guarantee
+of real outage performance.
 
 Copy the dashboard files from the project checkout to the Pi-hole mini (or the
 Mac mini that hosts the database), then start it from the project directory.
@@ -35,51 +57,65 @@ For the Pi-hole host, run these from the project folder on your Mac:
 
 ```bash
 scp solar_web.py piholeadmin@pihole:~/solar-health-check/
-scp -r solar_web piholeadmin@pihole:~/solar-health-check/
 scp solar_report.py piholeadmin@pihole:~/solar-health-check/
+scp solar_pvgis_simulation.py piholeadmin@pihole:~/solar-health-check/
+scp solar_outage_simulation.py piholeadmin@pihole:~/solar-health-check/
+scp -r solar_web piholeadmin@pihole:~/solar-health-check/
 scp systemd/solar-web.service piholeadmin@pihole:~/solar-health-check/systemd/
 ```
 
-After copying dashboard updates, restart the service on the mini:
-
-```bash
-sudo systemctl restart solar-web.service
-```
-
-Then, in the SSH session on the mini:
+For the first Solar Analysis load, generate its JSON data on the mini (the
+normal daily report run does this afterward):
 
 ```bash
 cd ~/solar-health-check
-./.venv/bin/python solar_web.py
+./.venv/bin/python solar_report.py
 ```
 
-Open `http://<mini-ip>:8080` on a device connected to the home
-network. The server binds to the LAN interfaces and has no login, so do not
-forward port 8080 from the internet. `SOLAR_WEB_PORT` and `SOLAR_WEB_HOST` can
-override the port and bind address. It uses the existing `[database]` settings
-in `config.ini` and the read-only database connector; the daily and monthly
-charts use `daily_load_summary`, so run `solar_analysis.py` on its normal
-schedule to keep those summaries current.
+Generate PVGIS dashboard data once, and again whenever its model inputs change:
 
-To keep the dashboard running in the background and start it after a reboot,
-stop any foreground dashboard process first (press Ctrl-C in its terminal),
-then install and enable its systemd service on the Pi-hole mini:
+```bash
+./.venv/bin/python solar_pvgis_simulation.py --year 2023
+```
+
+Generate the outage windows used by the Outage Simulation tab:
+
+```bash
+./.venv/bin/python solar_outage_simulation.py --year 2023
+```
+
+Install and start the service once:
 
 ```bash
 sudo install -m 644 ~/solar-health-check/systemd/solar-web.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now solar-web.service
+```
+
+For subsequent dashboard updates, copy the changed files, then restart the
+service:
+
+```bash
+sudo systemctl restart solar-web.service
+```
+
+Open `http://<mini-ip>:8081` on a device connected to the home network. The
+service binds to the LAN interfaces and has no login, so do not forward port
+8081 from the internet. It uses the existing `[database]` settings in
+`config.ini` and the read-only database connector. The daily and monthly charts
+use `daily_load_summary`, so run `solar_analysis.py` on its normal schedule to
+keep those summaries current. The service uses port 8081, restarts if it exits,
+and logs to the systemd journal. Check its status with:
+
+```bash
 sudo systemctl status solar-web.service --no-pager -l
 ```
 
-The service uses port 8081, restarts if it exits, and logs to the systemd
-journal. View its recent log with:
+View its recent log with:
 
 ```bash
 sudo journalctl -u solar-web.service -n 50 --no-pager
 ```
-
-Open `http://<mini-ip>:8081` on the home network.
 
 ---
 
@@ -339,7 +375,7 @@ the local PostgreSQL database. Times are in `Africa/Johannesburg`:
 | 05:00 | `solar-health-check.timer` | Emails the database integrity and coverage report |
 | 05:05 | `solar-analysis.timer` | Rebuilds analysis tables and emails the complete output |
 | 05:10 | `solar-report.timer` | Emails report output with the generated PNG charts attached |
-| 05:15 on the first | `solar-usage-projection.timer` | Updates the monthly measured usage projection and emails the complete output |
+| 05:15 on the first | `solar-usage-projection.timer` | Updates the monthly measured usage projection, runs the 2023 PVGIS and outage simulations, and emails all output |
 
 The health check, analysis, report and monthly projection emails go through the
 configured Gmail `msmtp` account to `mike@hewitson.co.za` and
@@ -371,8 +407,13 @@ committed to this project. Healthchecks.io alerts are routed through the
 configured ntfy integration. The five checks were manually verified as up.
 
 The monthly usage projection runs after the 05:05 analysis refresh so it sees
-the latest month-end meter summaries. It sends the full projection output by
-email, including output from a failed run.
+the latest month-end meter summaries. The same job then runs
+`./.venv/bin/python solar_pvgis_simulation.py --year 2023` and
+`./.venv/bin/python solar_outage_simulation.py --year 2023` using the refreshed
+projection table. The PVGIS dashboard JSON, Sankey image, and outage-window CSV
+are regenerated, and the monthly email includes all three commands' output. If
+any command fails, later simulations are skipped and the failure is reported
+in the email.
 
 To install and enable the monthly projection timer on the mini:
 
@@ -382,6 +423,16 @@ sudo install -m 644 systemd/solar-usage-projection.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now solar-usage-projection.timer
 ```
+
+To deploy the monthly runner update and simulations from the project folder on
+the Mac:
+
+```bash
+scp run_solar_usage_projection_email.py solar_pvgis_simulation.py solar_outage_simulation.py piholeadmin@pihole:~/solar-health-check/
+```
+
+The existing timer already invokes the updated runner, so no timer reload is
+needed after copying these scripts.
 
 To enable run-time measurement and failure signaling, install the Healthchecks
 drop-ins and reload systemd:
@@ -1332,7 +1383,7 @@ a limitation unless the load-profile logic is deliberately changed.
 Script:
 
 ```text
-solar_outage_simulation_updated.py
+solar_outage_simulation.py
 ```
 
 The outage simulation reuses the PVGIS model in `solar_pvgis_simulation.py` and
@@ -1343,7 +1394,7 @@ Run from the Solar project directory:
 
 ```bash
 cd ~/Documents/Solar
-python3 solar_outage_simulation_updated.py
+./.venv/bin/python solar_outage_simulation.py --year 2023
 ```
 
 By default, **each outage starts with a fully charged battery**. This is the primary
@@ -1355,7 +1406,7 @@ A secondary mode starts each outage with the state of charge reached by the
 preceding normal grid-connected day:
 
 ```bash
-python3 solar_outage_simulation_updated.py --start-soc-mode normal
+./.venv/bin/python solar_outage_simulation.py --year 2023 --start-soc-mode normal
 ```
 
 This represents an outage occurring after poor-solar days have already depleted

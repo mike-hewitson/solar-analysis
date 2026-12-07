@@ -800,6 +800,51 @@ def write_csv(path, rows, fieldnames):
         w.writerows(rows)
 
 
+def write_dashboard_json(out_dir, year, base_info, daily, monthly, annual,
+                         min_soc, max_soc, worst_windows, sankey_path):
+    annual_results = {
+        "pv_generation_kwh": annual["pv"],
+        "household_load_kwh": annual["load"],
+        "geyser_used_kwh": annual["geyser"],
+        "geyser_shed_kwh": annual["geyser_shed"],
+        "direct_pv_to_load_kwh": annual["pv_direct"],
+        "direct_pv_to_geyser_kwh": annual["pv_to_geyser"],
+        "battery_charge_input_kwh": annual["charge"],
+        "battery_discharge_output_kwh": annual["discharge"],
+        "grid_import_kwh": annual["grid"],
+        "pv_curtailed_kwh": annual["curtailed"],
+        "minimum_battery_soc_kwh": min_soc,
+        "maximum_battery_soc_kwh": max_soc,
+        "ending_battery_soc_kwh": daily[-1]["end_soc_kwh"],
+        "peak_simulated_load_kw": max(row["peak_load_kw"] for row in daily),
+        "peak_inverter_load_kw": max(row["peak_inverter_load_kw"] for row in daily),
+        "geyser_shed_events": sum(row["geyser_shed_event"] for row in daily),
+        "geyser_shed_hours": sum(row["geyser_shed_hours"] for row in daily),
+    }
+    payload = {
+        "year": year,
+        "generated_at": datetime.now(TZ).isoformat(timespec="seconds"),
+        "base_info": base_info,
+        "annual_results": annual_results,
+        "monthly_results": monthly,
+        "worst_14_day_periods": [
+            {
+                "rank": rank,
+                "start_date": row[3],
+                "end_date": row[4],
+                "grid_import_kwh": row[0],
+                "pv_generation_kwh": row[1],
+                "minimum_end_soc_kwh": row[2],
+            }
+            for rank, row in enumerate(worst_windows[:10], start=1)
+        ],
+        "sankey_file": sankey_path.name,
+    }
+    path = out_dir / f"pvgis {year} dashboard.json"
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
 def main():
     config = load_config()
     solar_defaults = load_solar_defaults(config)
@@ -864,8 +909,13 @@ def main():
     monthly_rows = []
     for m in range(1, 13):
         d = monthly[m]
-        days = len([x for x in daily if datetime.fromisoformat(x["date"]).month == m])
-        row = {"month": m, "target_load_kwh": d["load"], "days": days}
+        month_days = [x for x in daily if datetime.fromisoformat(x["date"]).month == m]
+        row = {
+            "month": m,
+            "target_load_kwh": d["load"],
+            "days": len(month_days),
+            "end_soc_kwh": month_days[-1]["end_soc_kwh"] if month_days else 0.0,
+        }
         row.update({k + "_kwh": d[k] for k in
                     ["pv", "load", "geyser", "pv_direct", "pv_to_geyser",
                      "charge", "discharge", "grid", "curtailed", "geyser_shed"]})
@@ -918,8 +968,8 @@ def main():
     # Identify the most stressful consecutive 14-day periods by grid import.
     # This is more useful for winter battery sizing than a monthly total alone.
     window = 14
+    windows = []
     if len(daily) >= window:
-        windows = []
         for i in range(len(daily) - window + 1):
             chunk = daily[i:i + window]
             windows.append((
@@ -936,6 +986,36 @@ def main():
         for w in windows[:10]:
             print(f"{w[3]}  {w[4]}  {w[0]:>8.1f}  {w[1]:>6.1f}  {w[2]:>11.2f}")
         print()
+
+    base_info = {
+        "location": "Hermanus, South Africa",
+        "latitude": LAT,
+        "longitude": LON,
+        "pvgis_version": "5.3",
+        "pv_east_kwp": solar_defaults["east_kwp"],
+        "pv_west_kwp": solar_defaults["west_kwp"],
+        "pv_total_kwp": solar_defaults["east_kwp"] + solar_defaults["west_kwp"],
+        "roof_tilt_deg": TILT,
+        "system_losses_pct": LOSS_PCT,
+        "inverter_kw": args.inverter_kw,
+        "battery_usable_kwh": args.battery_kwh,
+        "battery_reserve_pct": args.reserve * 100,
+        "geyser_window": f"{args.geyser_start:02d}:00–{args.geyser_end:02d}:00",
+        "geyser_max_kw": args.geyser_max_kw,
+        "geyser_load_shed_kw": args.geyser_load_shed_kw,
+        "geyser_min_soc_pct": args.geyser_min_soc * 100,
+        "geyser_pv_surplus_only": args.geyser_pv_surplus_only,
+        "measured_load_day": load_profile["date"],
+        "measured_daily_load_kwh": load_profile["total_kwh"],
+        "measured_geyser_kwh": load_profile["geyser_kwh"],
+        "measured_non_geyser_kwh": load_profile["non_geyser_kwh"],
+        "projection_days_available": len(daily_projection),
+    }
+    dashboard_json = write_dashboard_json(
+        out, args.year, base_info, daily, monthly_rows, annual,
+        min_soc, max_soc, windows, sankey_path,
+    )
+    print(f"Dashboard data:             {dashboard_json}")
 
     print("Lowest-SOC / highest-grid winter days:")
     winter_days = [x for x in daily if 5 <= datetime.fromisoformat(x["date"]).month <= 8]

@@ -13,7 +13,7 @@
       <div><div class="eyebrow">HOME ENERGY</div><h1>Solar dashboard</h1></div>
       <div class="status"><i id="statusDot"></i><span id="statusText">Connecting…</span></div>
     </header>
-    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button><button data-page="solarAnalysisPage">Solar Analysis</button></nav>
+    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button><button data-page="solarAnalysisPage">Solar Analysis</button><button data-page="pvgisPage">PVGIS Analysis</button><button data-page="outagePage">Outage Simulation</button></nav>
 
     <div id="dashboardPage">
     <section class="panel live-panel">
@@ -24,6 +24,20 @@
         </div>
       </div>
       <div class="chart-wrap live-chart"><canvas id="liveChart" aria-label="Rolling 24 hour power chart"></canvas><div class="chart-tooltip" aria-hidden="true"></div></div>
+      <div class="legend"><span><i class="orange"></i>Geyser</span><span><i class="blue"></i>Rest of house</span></div>
+    </section>
+
+    <section class="panel day-power-panel">
+      <div class="section-head">
+        <div><div class="eyebrow">SELECTED DAY</div><h2 id="dayPowerTitle">Per-minute average</h2><p id="dayPowerUpdated">Choose a date to view its power readings</p></div>
+        <div class="day-power-controls">
+          <label class="month-select day-select"><span class="sr-only">Select day</span><input id="dayPowerSelect" type="date"></label>
+          <div class="segmented" role="group" aria-label="Selected-day power series" data-chart-mode="day">
+            <button data-mode="geyser">Geyser</button><button data-mode="house">Rest of house</button><button class="selected" data-mode="both">Both</button>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap day-power-chart"><canvas id="dayPowerChart" aria-label="Per-minute power for the selected day"></canvas><div class="chart-tooltip" aria-hidden="true"></div></div>
       <div class="legend"><span><i class="orange"></i>Geyser</span><span><i class="blue"></i>Rest of house</span></div>
     </section>
 
@@ -69,6 +83,40 @@
       <section class="panel analysis-panel">
         <div class="section-head compact"><div><div class="eyebrow">SOLAR PLANNING WINDOWS</div><h2>Average energy by window</h2><p>Sum of the average hourly energy profile · kWh/day</p></div></div>
         <div class="table-scroll"><table><thead><tr><th>Window</th><th>Total</th><th>Geyser</th><th>Non-geyser</th></tr></thead><tbody id="planningRows"></tbody></table></div>
+      </section>
+    </section>
+    <section class="pvgis-page" id="pvgisPage" hidden>
+      <div class="summary-intro"><div class="eyebrow">HISTORICAL SOLAR SIMULATION</div><h2>PVGIS Analysis</h2><p id="pvgisUpdated">2023 PVGIS weather profile combined with the projected household load.</p></div>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">MODEL INPUTS</div><h2>Base information</h2></div></div>
+        <div class="pvgis-base-grid" id="pvgisBase"></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">ANNUAL ENERGY FLOWS</div><h2>Sankey chart</h2><p>Ribbon width represents simulated annual energy.</p></div></div>
+        <div class="pvgis-sankey-wrap"><img id="pvgisSankey" alt="PVGIS annual energy flow Sankey chart" loading="lazy"></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">ANNUAL RESULTS</div><h2>Year at a glance</h2></div></div>
+        <div class="pvgis-result-grid" id="pvgisAnnual"></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">MONTH BY MONTH</div><h2>Monthly results</h2><p>Energy in kWh; SOC is the month-end battery charge.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Month</th><th>PV</th><th>Load</th><th>Geyser</th><th>Grid</th><th>Battery charge</th><th>Battery discharge</th><th>Curtailed</th><th>End SOC</th></tr></thead><tbody id="pvgisMonthly"></tbody></table></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">BATTERY STRESS</div><h2>Worst 14-day periods</h2><p>Ranked by grid import.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Rank</th><th>Start</th><th>End</th><th>Grid import · kWh</th><th>PV · kWh</th><th>Minimum end SOC · kWh</th></tr></thead><tbody id="pvgisWorst"></tbody></table></div>
+      </section>
+    </section>
+    <section class="pvgis-page" id="outagePage" hidden>
+      <div class="summary-intro"><div class="eyebrow">GRID RESILIENCE</div><h2>Outage Simulation</h2><p id="outageUpdated">Historical PVGIS weather and projected household demand.</p></div>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">MODEL INPUTS</div><h2>Base information</h2></div></div>
+        <div class="pvgis-base-grid" id="outageBase"></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">LOWEST RESILIENCE WINDOWS</div><h2>Worst outage periods</h2><p>Ranked by unserved household energy, then minimum battery charge. The geyser is discretionary during an outage.</p></div></div>
+        <div class="outage-results" id="outageResults"></div>
       </section>
     </section>
     <footer>Read only · Data from the solar meter database <span id="error"></span></footer>

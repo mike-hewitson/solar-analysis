@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import csv
+import configparser
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,6 +70,55 @@ def live_data():
             "count": count,
         })
     return {"points": points, "updated": now.isoformat(), "start": start.isoformat()}
+
+
+def day_power_data(day_text=None):
+    selected = datetime.strptime(day_text, "%Y-%m-%d").date() if day_text else datetime.now(TZ).date() - timedelta(days=1)
+    if selected > datetime.now(TZ).date():
+        raise ValueError("The selected day is in the future.")
+    start = datetime.combine(selected, datetime.min.time(), TZ)
+    end = start + timedelta(days=1)
+    con = connect_database(readonly=True)
+    try:
+        rows = con.execute(
+            f"""SELECT timestamp_sast, power_a_w, power_b_w
+                FROM meter_readings
+                WHERE timestamp_sast >= {sql_placeholder()} AND timestamp_sast < {sql_placeholder()}
+                ORDER BY timestamp_sast""",
+            (
+                start.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds"),
+                end.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds"),
+            ),
+        ).fetchall()
+    finally:
+        con.close()
+
+    first_minute = math.floor(start.timestamp() / 60)
+    minute_totals = {}
+    for row in rows:
+        stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=TZ)
+        geyser = max(0.0, as_float(row[2]))
+        if geyser < THRESHOLD_W:
+            geyser = 0.0
+        total = max(0.0, as_float(row[1]))
+        minute = math.floor(stamp.timestamp() / 60)
+        sums = minute_totals.setdefault(minute, [0.0, 0.0, 0])
+        sums[0] += geyser
+        sums[1] += max(0.0, total - geyser)
+        sums[2] += 1
+
+    points = []
+    for minute in range(first_minute, first_minute + 1440):
+        values = minute_totals.get(minute)
+        count = values[2] if values else 0
+        points.append({
+            "geyser": round(values[0] / count / 1000, 3) if count else None,
+            "house": round(values[1] / count / 1000, 3) if count else None,
+            "count": count,
+        })
+    return {"date": selected.isoformat(), "points": points, "start": start.isoformat(), "end": end.isoformat()}
 
 
 def daily_data(month=None):
@@ -153,12 +204,97 @@ def summary_data():
     }
 
 
+def outage_data():
+    output_dir = ROOT / "solar report" / "outage simulation"
+    candidates = sorted(output_dir.glob("pvgis * outage windows - full battery.csv"))
+    if not candidates:
+        raise FileNotFoundError(
+            "Outage simulation data is missing. Run ./.venv/bin/python "
+            "solar_outage_simulation.py --year 2023."
+        )
+    csv_path = candidates[-1]
+    year = int(csv_path.name.split()[1])
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+
+    grouped = {}
+    for row in rows:
+        duration = int(row["duration_days"])
+        grouped.setdefault(duration, []).append(row)
+    worst = {}
+    for duration in (1, 2, 3):
+        ranked = sorted(
+            grouped.get(duration, []),
+            key=lambda r: (
+                float(r["unserved_house_kwh"]),
+                -float(r["min_soc_kwh"]),
+                -float(r["geyser_heated_kwh"]),
+            ),
+            reverse=True,
+        )
+        worst[str(duration)] = [
+            {
+                "rank": index,
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
+                **{
+                    key: float(row[key])
+                    for key in (
+                        "start_soc_kwh", "end_soc_kwh", "min_soc_kwh",
+                        "pv_kwh", "house_load_kwh", "geyser_required_kwh",
+                        "geyser_heated_kwh", "battery_discharge_kwh",
+                        "unserved_house_kwh",
+                    )
+                },
+                "reserve_reached": row["reserve_reached"].lower() == "true",
+                "reserve_reached_at": row["reserve_reached_at"],
+            }
+            for index, row in enumerate(ranked[:3], start=1)
+        ]
+
+    base = {}
+    pvgis_path = ROOT / "solar report" / "pvgis" / f"pvgis {year} dashboard.json"
+    if pvgis_path.exists():
+        base = json.loads(pvgis_path.read_text()).get("base_info", {})
+    config = configparser.ConfigParser()
+    config.read(ROOT / "config.ini")
+    solar = config["solar"] if config.has_section("solar") else {}
+    battery_kwh = max(
+        (float(row["start_soc_kwh"]) for row in rows),
+        default=float(solar.get("battery_usable_kwh", 15.0)),
+    )
+    base_info = {
+        "location": base.get("location", "PVGIS historical weather profile"),
+        "pv_total_kwp": base.get(
+            "pv_total_kwp",
+            float(solar.get("pv_east_kwp", 0.0)) + float(solar.get("pv_west_kwp", 0.0)),
+        ),
+        "inverter_kw": base.get("inverter_kw", float(solar.get("inverter_kw", 0.0))),
+        "battery_usable_kwh": battery_kwh,
+        "battery_reserve_pct": base.get(
+            "battery_reserve_pct", float(solar.get("battery_reserve_percent", 20.0))
+        ),
+        "starting_charge": "Full battery (100%)",
+        "load_model": "daily_load_projection + measured hourly household load shape",
+        "geyser_strategy": "PV surplus only after the battery is full",
+        "year": year,
+        "generated_at": datetime.fromtimestamp(csv_path.stat().st_mtime, TZ).isoformat(),
+    }
+    return {"year": year, "generated_at": base_info["generated_at"], "base_info": base_info, "worst_periods": worst}
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         try:
             if parsed.path == "/api/live":
                 self.send_json(live_data())
+            elif parsed.path == "/api/day-power":
+                day_text = parse_qs(parsed.query).get("date", [None])[0]
+                try:
+                    self.send_json(day_power_data(day_text))
+                except ValueError as exc:
+                    self.send_json({"error": str(exc)}, 400)
             elif parsed.path == "/api/usage":
                 month = parse_qs(parsed.query).get("month", [None])[0]
                 self.send_json(daily_data(month))
@@ -170,6 +306,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "Solar analysis data has not been generated yet. Run solar_report.py."}, 503)
                 else:
                     self.send_json(json.loads(path.read_text()))
+            elif parsed.path == "/api/pvgis":
+                path = ROOT / "solar report" / "pvgis" / "pvgis 2023 dashboard.json"
+                if not path.exists():
+                    self.send_json({"error": "PVGIS dashboard data is missing. Run solar_pvgis_simulation.py --year 2023."}, 503)
+                else:
+                    self.send_json(json.loads(path.read_text()))
+            elif parsed.path == "/api/pvgis/sankey":
+                data_path = ROOT / "solar report" / "pvgis" / "pvgis 2023 dashboard.json"
+                if not data_path.exists():
+                    self.send_json({"error": "PVGIS dashboard data is missing. Run solar_pvgis_simulation.py --year 2023."}, 503)
+                else:
+                    data = json.loads(data_path.read_text())
+                    image_path = ROOT / "solar report" / "pvgis" / Path(data["sankey_file"]).name
+                    self.send_file(image_path, "image/png")
+            elif parsed.path == "/api/outage":
+                self.send_json(outage_data())
             elif parsed.path == "/" or parsed.path == "/index.html":
                 self.send_file(WEB / "index.html", "text/html; charset=utf-8")
             elif parsed.path in ("/style.css", "/app.js"):

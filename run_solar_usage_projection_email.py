@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the monthly usage projection and email its complete output."""
+"""Run monthly projection, PVGIS and outage simulations, then email output."""
 
 from datetime import datetime
 from email.message import EmailMessage
@@ -15,19 +15,58 @@ CC = "hewitson.is.me@gmail.com"
 
 
 def main() -> int:
-    run = subprocess.run(
-        [sys.executable, str(SCRIPT_DIR / "solar_usage_projection.py")],
-        cwd=SCRIPT_DIR,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    success = run.returncode == 0
-    if not success and run.stdout:
-        print("Projection command failed; captured output follows:", file=sys.stderr)
-        sys.stderr.write(run.stdout)
-        if not run.stdout.endswith("\n"):
-            sys.stderr.write("\n")
+    commands = [
+        (
+            "Monthly usage projection",
+            [sys.executable, str(SCRIPT_DIR / "solar_usage_projection.py")],
+        ),
+        (
+            "PVGIS 2023 simulation",
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "solar_pvgis_simulation.py"),
+                "--year",
+                "2023",
+            ],
+        ),
+        (
+            "PVGIS 2023 outage simulation",
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "solar_outage_simulation.py"),
+                "--year",
+                "2023",
+            ],
+        ),
+    ]
+    output_sections = []
+    failure_code = 0
+    for index, (label, command) in enumerate(commands):
+        run = subprocess.run(
+            command,
+            cwd=SCRIPT_DIR,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        output_sections.append(
+            f"{label} (exit code {run.returncode}):\n"
+            f"{run.stdout or '(No output)'}"
+        )
+        if run.returncode:
+            failure_code = run.returncode
+            print(f"{label} failed; captured output follows:", file=sys.stderr)
+            if run.stdout:
+                sys.stderr.write(run.stdout)
+                if not run.stdout.endswith("\n"):
+                    sys.stderr.write("\n")
+            for skipped_label, _ in commands[index + 1:]:
+                output_sections.append(
+                    f"{skipped_label} skipped because {label} failed."
+                )
+            break
+
+    success = failure_code == 0
     now = datetime.now().astimezone()
     message = EmailMessage()
     message["From"] = "hewitson.is.me@gmail.com"
@@ -35,15 +74,15 @@ def main() -> int:
     message["Cc"] = CC
     message["Subject"] = (
         f"Solar monthly usage projection — {now:%Y-%m} "
-        f"({'success' if success else f'FAILED (exit {run.returncode})'})"
+        f"({'success' if success else f'FAILED (exit {failure_code})'})"
     )
     body = [
         f"Projection run: {now:%Y-%m-%d %H:%M:%S %Z}",
-        f"Result: {'success' if success else f'FAILED (exit code {run.returncode})'}",
+        f"Result: {'success' if success else f'FAILED (exit code {failure_code})'}",
         "",
-        "Complete projection output:",
+        "Monthly projection, PVGIS and outage simulation output:",
         "=" * 72,
-        run.stdout or "(No output)",
+        "\n\n".join(output_sections),
     ]
     text = "\n".join(body)
     message.set_content(text)
@@ -63,7 +102,7 @@ def main() -> int:
         sys.stderr.write(sent.stderr.decode(errors="replace"))
         return sent.returncode
     print(f"Projection output emailed to {RECIPIENT} (cc {CC}).")
-    return run.returncode
+    return failure_code
 
 
 if __name__ == "__main__":
