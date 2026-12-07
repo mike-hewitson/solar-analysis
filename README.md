@@ -10,7 +10,10 @@ solar, inverter and battery design.
 
 `solar_web.py` serves a read-only dashboard for devices on the home network. It
 shows a rolling 24-hour power chart (geyser, rest of house, or both), daily
-energy for a selectable month, and monthly energy totals. Its Summary page
+energy for a selectable month, and monthly energy totals. Directly below the
+live chart, a date selector shows a full calendar day's per-minute power chart
+defaulting to yesterday, with the same geyser/rest-of-house/both controls and
+hover values. Its Summary page
 shows average use across complete days, the geyser share, peak daily total and
 rest-of-house power, latest reading and database coverage, and yesterday's
 energy split. Live power is shown as stacked per-minute average bars like the

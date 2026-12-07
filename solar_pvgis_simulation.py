@@ -980,10 +980,25 @@ def main():
                 chunk[-1]["date"],
             ))
         windows.sort(reverse=True)
-        print(f"Worst {window}-day periods by grid import:")
+        # Greedily retain the highest-import windows while excluding dates
+        # already represented by a worse-ranked period.
+        selected_windows = []
+        occupied_dates = set()
+        for candidate in windows:
+            candidate_dates = {
+                (datetime.fromisoformat(candidate[3]) + timedelta(days=offset)).date()
+                for offset in range(window)
+            }
+            if candidate_dates.isdisjoint(occupied_dates):
+                selected_windows.append(candidate)
+                occupied_dates.update(candidate_dates)
+                if len(selected_windows) == 10:
+                    break
+        windows = selected_windows
+        print(f"Worst non-overlapping {window}-day periods by grid import:")
         print("Start       End         Grid kWh  PV kWh  Min end SOC")
         print("----------  ----------  --------  ------  -----------")
-        for w in windows[:10]:
+        for w in windows:
             print(f"{w[3]}  {w[4]}  {w[0]:>8.1f}  {w[1]:>6.1f}  {w[2]:>11.2f}")
         print()
 
