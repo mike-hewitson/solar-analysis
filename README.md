@@ -15,8 +15,9 @@ live chart, a date selector shows a full calendar day's per-minute power chart
 defaulting to yesterday, with the same geyser/rest-of-house/both controls and
 hover values. Its Summary page
 shows average use across complete days, the geyser share, peak daily total and
-rest-of-house power, latest reading and database coverage, and yesterday's
-energy split. Live power is shown as stacked per-minute average bars like the
+rest-of-house power, latest reading and database coverage, yesterday's energy
+split, and the 15 largest timestamp gaps over five minutes from the database
+integrity check. Live power is shown as stacked per-minute average bars like the
 emailed plot. Hovering a live, daily or monthly bar shows geyser, non-geyser and
 total values. The charts use the
 existing blue/orange series colors; geyser readings below 20 W are treated as
@@ -27,17 +28,21 @@ calendar day because its summary is still incomplete.
 
 The **Solar Analysis** tab shows the three highest distinct 1-, 5- and
 15-minute rolling-average loads, separated into groups by window, plus average
-energy for the report's solar planning windows. `solar_report.py` writes these
-values to `solar report/solar dashboard analysis.json`; its existing daily
+energy for the report's solar planning windows, including the overnight
+18:00–06:00 window. `solar_report.py` writes these values to
+`solar report/solar dashboard analysis.json`; its existing daily
 report run refreshes that file. Run `./.venv/bin/python solar_report.py` once
 after first deployment if you want the tab populated before the next scheduled
 report.
 
 The **PVGIS Analysis** tab shows the 2023 simulation's model inputs, Sankey
 flow, monthly and annual results, and ten worst 14-day periods ranked by grid
-import. Generate its data on the mini with
-`./.venv/bin/python solar_pvgis_simulation.py --year 2023`; this writes
-`solar report/pvgis/pvgis 2023 dashboard.json` and the matching Sankey image.
+import. With AC enabled, annual results include an AC usage card, while the
+monthly and worst-period tables include AC consumption. Generate its data on
+the mini with
+`./.venv/bin/python solar_pvgis_simulation.py --year 2023 --include-aircon`;
+this writes `solar report/pvgis/pvgis 2023 dashboard.json` and the matching
+Sankey image. AC is disabled by default unless `--include-aircon` is supplied.
 The simulation needs a complete `daily_load_projection` table, normally
 created by `solar_usage_projection.py`. The monthly mini schedule refreshes
 the projection first, then runs the 2023 PVGIS and outage simulations. The simulator also
@@ -47,8 +52,11 @@ in `requirements-postgres.txt`.
 The **Outage Simulation** tab shows the model inputs and the three worst 1-,
 2- and 3-day windows, ranked by unserved household energy. The primary
 resilience case starts each outage with a full battery. Results include PV,
-household load, unserved energy, battery state of charge and discretionary
-geyser heating. Generate its source data on the mini with
+non-geyser household load, total projected load including geyser, unserved
+energy, battery state of charge and discretionary geyser heating. Geyser
+energy is shown separately because it is only heated from surplus PV after
+the battery is full; it is excluded from unserved household energy. Generate
+its source data on the mini with
 `./.venv/bin/python solar_outage_simulation.py --year 2023`; the dashboard reads
 the `full battery` CSV in `solar report/outage simulation/`. This is a planning
 estimate based on historical PVGIS weather and projected load, not a guarantee
@@ -67,6 +75,11 @@ scp -r solar_web piholeadmin@pihole:~/solar-health-check/
 scp systemd/solar-web.service piholeadmin@pihole:~/solar-health-check/systemd/
 ```
 
+To deploy the updated PVGIS dashboard HTML and JavaScript, run
+`./deploy_pvgis_dashboard_to_macmini.sh` from the MacBook project directory.
+The script backs up the current dashboard files on the mini before copying;
+refresh the PVGIS Analysis page after deployment.
+
 For the first Solar Analysis load, generate its JSON data on the mini (the
 normal daily report run does this afterward):
 
@@ -78,8 +91,13 @@ cd ~/solar-health-check
 Generate PVGIS dashboard data once, and again whenever its model inputs change:
 
 ```bash
-./.venv/bin/python solar_pvgis_simulation.py --year 2023
+./.venv/bin/python solar_pvgis_simulation.py --year 2023 --include-aircon
 ```
+
+The AC profile is `sandbaai_ac_hourly_profile_2025.csv`, loaded from beside the
+simulator by default. To use another profile, pass `--aircon-csv /path/to/file.csv`.
+The CSV needs `time` and `ac_kw` columns. Its 2025 hourly values are mapped by
+month, day and hour onto the selected PVGIS year.
 
 Generate the outage windows used by the Outage Simulation tab:
 
@@ -411,12 +429,13 @@ configured ntfy integration. The five checks were manually verified as up.
 
 The monthly usage projection runs after the 05:05 analysis refresh so it sees
 the latest month-end meter summaries. The same job then runs
-`./.venv/bin/python solar_pvgis_simulation.py --year 2023` and
+`./.venv/bin/python solar_pvgis_simulation.py --year 2023 --include-aircon` and
 `./.venv/bin/python solar_outage_simulation.py --year 2023` using the refreshed
 projection table. The PVGIS dashboard JSON, Sankey image, and outage-window CSV
-are regenerated, and the monthly email includes all three commands' output. If
-any command fails, later simulations are skipped and the failure is reported
-in the email.
+are regenerated. PVGIS results include AC energy in the annual card, monthly
+table and worst 14-day table; the monthly email includes all three commands'
+output. If any command fails, later simulations are skipped and the failure is
+reported in the email.
 
 To install and enable the monthly projection timer on the mini:
 
@@ -427,15 +446,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now solar-usage-projection.timer
 ```
 
-To deploy the monthly runner update and simulations from the project folder on
-the Mac:
+To deploy the AC-enabled simulator, profile and monthly runner from the project
+folder on the Mac, run:
 
 ```bash
-scp run_solar_usage_projection_email.py solar_pvgis_simulation.py solar_outage_simulation.py piholeadmin@pihole:~/solar-health-check/
+./deploy_pvgis_aircon_to_macmini.sh
 ```
 
-The existing timer already invokes the updated runner, so no timer reload is
-needed after copying these scripts.
+The script backs up files before replacing them. The existing monthly timer and
+service already invoke the runner, so no timer reload is needed.
 
 To enable run-time measurement and failure signaling, install the Healthchecks
 drop-ins and reload systemd:
@@ -1098,6 +1117,7 @@ Important metrics include:
 The current report already calculates several useful windows:
 
 ```text
+18:00–06:00
 06:00–09:00
 09:00–15:00
 15:00–18:00
@@ -1378,6 +1398,23 @@ records were loaded. It expects a full calendar year's worth of dates.
 The hourly profile in this script is based on the latest complete measured day,
 not an average of all complete days. As more measurements accumulate, this remains
 a limitation unless the load-profile logic is deliberately changed.
+
+### Air-conditioning load
+
+The PVGIS simulator can add an hourly AC load from
+`sandbaai_ac_hourly_profile_2025.csv`. The profile was modelled from historical
+Open-Meteo Sandbaai temperatures using this demand curve:
+
+- Below 23°C: 0 kW
+- At 23°C: 0.5 kW
+- Above 23°C: add 0.4 kW per °C
+- At 28°C and above: cap demand at 2.5 kW
+
+The profile contains 8,760 hourly values and totals approximately 1,291.82 kWh
+for 2025. Pass `--include-aircon` to include it in hourly dispatch, battery and
+grid calculations. AC is off by default. The dashboard reports AC energy
+separately in the annual card, monthly table and worst 14-day table; the Sankey
+also shows AC as a separate load sink.
 
 ---
 

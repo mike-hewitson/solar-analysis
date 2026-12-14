@@ -73,6 +73,10 @@
         <article class="metric-card"><div class="eyebrow">LATEST READING</div><div class="metric-value date-value" id="latestReading">—</div><div class="metric-note">Most recent row in the meter database</div></article>
         <article class="metric-card"><div class="eyebrow">DATABASE COVERAGE</div><div class="metric-value date-value" id="coverageRange">—</div><div class="metric-note"><span id="readingCount">—</span> readings · <span id="completeDays">—</span> complete days</div></article>
       </div>
+      <section class="panel analysis-panel summary-gaps">
+        <div class="section-head compact"><div><div class="eyebrow">DATABASE INTEGRITY</div><h2>Largest timestamp gaps</h2><p>Up to 15 longest gaps over five minutes, matching the database check.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Gap · HH:MM:SS</th><th>Previous timestamp · SAST</th><th>Next timestamp · SAST</th></tr></thead><tbody id="timestampGapRows"></tbody></table></div>
+      </section>
     </section>
     <section class="analysis-page" id="solarAnalysisPage" hidden>
       <div class="summary-intro"><div class="eyebrow">LOAD PLANNING</div><h2>Solar Analysis</h2><p id="analysisUpdated">Rolling-average peaks and average energy by planning window.</p></div>
@@ -101,11 +105,11 @@
       </section>
       <section class="panel analysis-panel">
         <div class="section-head compact"><div><div class="eyebrow">MONTH BY MONTH</div><h2>Monthly results</h2><p>Energy in kWh; SOC is the month-end battery charge.</p></div></div>
-        <div class="table-scroll"><table><thead><tr><th>Month</th><th>PV</th><th>Load</th><th>Geyser</th><th>Grid</th><th>Battery charge</th><th>Battery discharge</th><th>Curtailed</th><th>End SOC</th></tr></thead><tbody id="pvgisMonthly"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Month</th><th>PV</th><th>Load</th><th>Geyser</th><th>Aircon</th><th>Grid</th><th>Battery charge</th><th>Battery discharge</th><th>Curtailed</th><th>End SOC</th></tr></thead><tbody id="pvgisMonthly"></tbody></table></div>
       </section>
       <section class="panel analysis-panel">
         <div class="section-head compact"><div><div class="eyebrow">BATTERY STRESS</div><h2>Worst 14-day periods</h2><p>Ranked by grid import.</p></div></div>
-        <div class="table-scroll"><table><thead><tr><th>Rank</th><th>Start</th><th>End</th><th>Grid import · kWh</th><th>PV · kWh</th><th>Minimum end SOC · kWh</th></tr></thead><tbody id="pvgisWorst"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Rank</th><th>Start</th><th>End</th><th>Grid import · kWh</th><th>PV · kWh</th><th>Aircon · kWh</th><th>Minimum end SOC · kWh</th></tr></thead><tbody id="pvgisWorst"></tbody></table></div>
       </section>
     </section>
     <section class="pvgis-page" id="outagePage" hidden>
@@ -115,7 +119,7 @@
         <div class="pvgis-base-grid" id="outageBase"></div>
       </section>
       <section class="panel analysis-panel">
-        <div class="section-head compact"><div><div class="eyebrow">LOWEST RESILIENCE WINDOWS</div><h2>Worst outage periods</h2><p>Ranked by unserved household energy, then minimum battery charge. The geyser is discretionary during an outage.</p></div></div>
+        <div class="section-head compact"><div><div class="eyebrow">LOWEST RESILIENCE WINDOWS</div><h2>Worst outage periods</h2><p>Non-geyser load is the household demand used to calculate unserved energy. Total load target adds projected geyser energy; geyser heating is discretionary during an outage.</p></div></div>
         <div class="outage-results" id="outageResults"></div>
       </section>
     </section>

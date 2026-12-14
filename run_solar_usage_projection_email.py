@@ -21,12 +21,13 @@ def main() -> int:
             [sys.executable, str(SCRIPT_DIR / "solar_usage_projection.py")],
         ),
         (
-            "PVGIS 2023 simulation",
+            "PVGIS 2023 simulation (aircon included)",
             [
                 sys.executable,
                 str(SCRIPT_DIR / "solar_pvgis_simulation.py"),
                 "--year",
                 "2023",
+                "--include-aircon",
             ],
         ),
         (

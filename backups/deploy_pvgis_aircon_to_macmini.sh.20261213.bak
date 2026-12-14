@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run this on the MacBook/Mac where the updated files were downloaded.
+# Edit SERVER_DIR if your Solar project lives elsewhere on the Ubuntu Mac mini.
+set -euo pipefail
+
+SERVER="piholeadmin@192.168.1.41"
+SERVER_DIR="/home/piholeadmin/Solar"
+LOCAL_DIR="$HOME/Documents/Solar"
+
+SCRIPT="$LOCAL_DIR/solar_pvgis_simulation_aircon.py"
+AC_CSV="$LOCAL_DIR/sandbaai_ac_hourly_profile_2025.csv"
+
+[[ -f "$SCRIPT" ]] || { echo "Missing script: $SCRIPT"; exit 1; }
+[[ -f "$AC_CSV" ]] || { echo "Missing AC profile CSV: $AC_CSV"; exit 1; }
+
+echo "Deploying PVGIS simulator and AC profile to $SERVER:$SERVER_DIR"
+ssh "$SERVER" "mkdir -p '$SERVER_DIR' '$SERVER_DIR/backups'"
+
+# Back up existing copies on the mini before replacing them.
+ssh "$SERVER" "cd '$SERVER_DIR' && for f in solar_pvgis_simulation_aircon.py sandbaai_ac_hourly_profile_2025.csv; do if [ -f \"\\$f\" ]; then cp -p \"\\$f\" \"backups/\\$f.\\$(date +%Y%m%d-%H%M%S).bak\"; fi; done"
+
+scp "$SCRIPT" "$AC_CSV" "$SERVER:$SERVER_DIR/"
+ssh "$SERVER" "chmod 755 '$SERVER_DIR/solar_pvgis_simulation_aircon.py' && python3 -m py_compile '$SERVER_DIR/solar_pvgis_simulation_aircon.py'"
+
+echo "Deployment complete. Confirm the DB/config/output paths on the mini before running."

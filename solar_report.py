@@ -37,11 +37,19 @@ import matplotlib.pyplot as plt
 SCRIPT_DIR = Path(__file__).resolve().parent
 MONTHLY_REPORT_START = date(2026, 10, 1)
 PLANNING_WINDOWS = [
+    ("18:00–06:00", 18, 6),
     ("06:00–09:00", 6, 9),
     ("09:00–15:00", 9, 15),
     ("15:00–18:00", 15, 18),
     ("09:00–17:00", 9, 17),
 ]
+
+
+def hour_in_planning_window(hour, start, end):
+    """Return whether an hour falls inside a window, including overnight ones."""
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
 
 
 def fetch_data(con):
@@ -300,7 +308,7 @@ def write_dashboard_analysis(out_dir, peak_averages, hourly):
 
     windows = []
     for label, start, end in PLANNING_WINDOWS:
-        rows = [row for row in hourly if start <= row[0] < end]
+        rows = [row for row in hourly if hour_in_planning_window(row[0], start, end)]
         windows.append({
             "label": label,
             "total_kwh": sum(row[5] or 0 for row in rows),
@@ -571,7 +579,7 @@ def print_report(daily, hourly, monthly, peak_averages, peak_total_load):
     if hourly:
         print("\nAverage hourly energy by planning window:")
         for label, start, end in PLANNING_WINDOWS:
-            rows = [r for r in hourly if start <= r[0] < end]
+            rows = [r for r in hourly if hour_in_planning_window(r[0], start, end)]
             total = sum(r[5] or 0 for r in rows)
             geyser = sum(r[6] or 0 for r in rows)
             other = sum(r[7] or 0 for r in rows)

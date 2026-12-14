@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-from solar_db import connect_database, sql_placeholder
+from solar_db import connect_database, database_backend, sql_placeholder
 
 
 ROOT = Path(__file__).resolve().parent
@@ -171,6 +171,27 @@ def summary_data():
                       is_complete_day
                FROM daily_load_summary ORDER BY reading_date"""
         ).fetchall()
+        if database_backend() in {"postgres", "postgresql"}:
+            gap_seconds = (
+                "EXTRACT(EPOCH FROM "
+                "(timestamp_sast::timestamp - previous::timestamp))"
+            )
+            rounded_gap = f"ROUND(({gap_seconds})::numeric, 3)"
+        else:
+            gap_seconds = "(julianday(timestamp_sast) - julianday(previous)) * 86400"
+            rounded_gap = f"ROUND(({gap_seconds}), 3)"
+        timestamp_gaps = con.execute(f"""
+            WITH ordered AS (
+                SELECT timestamp_sast,
+                       LAG(timestamp_sast) OVER (ORDER BY timestamp_sast) AS previous
+                FROM meter_readings
+            )
+            SELECT previous, timestamp_sast, {rounded_gap} AS gap_seconds
+            FROM ordered
+            WHERE previous IS NOT NULL AND {gap_seconds} > 300
+            ORDER BY gap_seconds DESC
+            LIMIT 15
+        """).fetchall()
     finally:
         con.close()
     complete = [r for r in daily if bool(r[6])]
@@ -201,6 +222,10 @@ def summary_data():
         "first_reading": str(coverage[0]) if coverage and coverage[0] else None,
         "latest_reading": str(coverage[1]) if coverage and coverage[1] else None,
         "reading_count": int(coverage[2]) if coverage else 0,
+        "timestamp_gaps": [
+            {"previous": str(row[0]), "current": str(row[1]), "gap_seconds": float(row[2])}
+            for row in timestamp_gaps
+        ],
     }
 
 
@@ -246,6 +271,10 @@ def outage_data():
                         "unserved_house_kwh",
                     )
                 },
+                "projected_total_load_kwh": (
+                    float(row["house_load_kwh"])
+                    + float(row["geyser_required_kwh"])
+                ),
                 "reserve_reached": row["reserve_reached"].lower() == "true",
                 "reserve_reached_at": row["reserve_reached_at"],
             }

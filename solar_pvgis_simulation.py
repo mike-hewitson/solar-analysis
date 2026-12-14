@@ -46,7 +46,7 @@ LAT = -34.42
 LON = 19.24
 TZ = ZoneInfo("Africa/Johannesburg")
 
-TILT = 17
+TILT = 22
 LOSS_PCT = 14
 PVTECH = "crystSi"
 BATTERY_EFF = 0.95
@@ -132,6 +132,10 @@ def parse_args(solar_defaults):
                    help="Minimum battery SOC fraction at which geyser may run from battery")
     p.add_argument("--geyser-pv-surplus-only", action="store_true",
                    help="Only run geyser when PV can cover non-geyser load plus geyser load")
+    p.add_argument("--include-aircon", action="store_true",
+                   help="Include the optional hourly air-conditioning load profile (off by default)")
+    p.add_argument("--aircon-csv", default=None,
+                   help="CSV air-conditioning hourly profile; defaults to sandbaai_ac_hourly_profile_2025.csv beside this script")
     p.add_argument("--no-download", action="store_true",
                    help="Use cached PVGIS files only")
     return p.parse_args()
@@ -379,6 +383,38 @@ def load_daily_projection(db_path):
     return projection
 
 
+def load_aircon_profile(csv_path, simulation_year):
+    """Read hourly AC kW from the exported CSV and map month/day/hour to simulation year.
+
+    CSV expected to contain a timestamp column named 'time' and a power column
+    named 'ac_kw' (the exported Sandbaai profile format). Values represent the
+    average AC kW during that hour, therefore numerically equal hourly kWh.
+    """
+    profile = {}
+    with Path(csv_path).expanduser().open("r", newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or "time" not in reader.fieldnames or "ac_kw" not in reader.fieldnames:
+            raise ValueError(
+                f"Aircon CSV must contain 'time' and 'ac_kw' columns. Found: {reader.fieldnames}"
+            )
+        for row in reader:
+            ts = datetime.fromisoformat(row["time"])
+            # Match the historical weather/solar simulation by month, day and hour.
+            # Ignore Feb 29 if the source profile is leap-year but target isn't.
+            try:
+                mapped_date = datetime(simulation_year, ts.month, ts.day).date()
+            except ValueError:
+                continue
+            kw = float(row["ac_kw"])
+            if kw < 0:
+                raise ValueError(f"Negative AC load in CSV at {row['time']}: {kw}")
+            profile[(mapped_date, ts.hour)] = kw
+
+    if not profile:
+        raise ValueError(f"No hourly AC values loaded from {csv_path}")
+    return profile
+
+
 def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
     start_soc = args.battery_kwh
     reserve_kwh = args.battery_kwh * args.reserve
@@ -396,6 +432,7 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
     year_start = datetime(year, 1, 1).date()
     year_end = datetime(year, 12, 31).date()
     dates = sorted({d for d, h in pv_by_local_hour if year_start <= d <= year_end})
+    aircon_profile = getattr(args, "aircon_profile", {}) or {}
 
     for day in dates:
         pv = {h: pv_by_local_hour.get((day, h), 0.0) for h in range(24)}
@@ -406,6 +443,7 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
         non_geyser_scale = projected["non_geyser_kwh"] / load_profile["non_geyser_kwh"]
         non_geyser = {h: v * non_geyser_scale for h, v in load_profile["hourly_non_geyser"].items()}
         geyser_target = projected["geyser_kwh"]
+        aircon = {h: aircon_profile.get((day, h), 0.0) for h in range(24)}
 
         # Build the geyser schedule. In the controlled modes this is a daily
         # dispatch problem: use PV-surplus hours first, but never schedule the
@@ -422,8 +460,11 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
         candidates.sort(key=lambda h: max(0.0, pv[h] - non_geyser.get(h, 0.0)), reverse=True)
 
         if shed_threshold is None:
+            baseline_load = {
+                h: non_geyser.get(h, 0.0) + aircon[h] for h in range(24)
+            }
             geyser_sched = schedule_geyser(
-                non_geyser, pv, geyser_target,
+                baseline_load, pv, geyser_target,
                 args.geyser_start, args.geyser_end, args.geyser_max_kw
             )
         else:
@@ -433,7 +474,7 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
             for h in candidates:
                 if remaining_geyser <= 1e-9:
                     break
-                base = non_geyser.get(h, 0.0)
+                base = non_geyser.get(h, 0.0) + aircon[h]
                 max_by_inverter = max(0.0, shed_threshold - base)
                 allowed = min(args.geyser_max_kw, max_by_inverter)
                 if args.geyser_pv_surplus_only:
@@ -444,17 +485,21 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
                     remaining_geyser -= amount
                     control_hours += 1.0
 
-        total_load = {h: non_geyser.get(h, 0.0) + geyser_sched[h] for h in range(24)}
+        total_load = {
+            h: non_geyser.get(h, 0.0) + geyser_sched[h] + aircon[h]
+            for h in range(24)
+        }
 
         day_pv = sum(pv.values())
         day_load = sum(total_load.values())
         day_geyser = sum(geyser_sched.values())
+        day_aircon = sum(aircon.values())
         geyser_shed = max(0.0, geyser_target - day_geyser)
 
-        pv_direct = pv_to_geyser = 0.0
+        pv_direct = pv_to_geyser = pv_to_aircon = 0.0
         charge_input = discharge_output = 0.0
-        battery_to_household = battery_to_geyser = 0.0
-        grid_to_household = grid_to_geyser = 0.0
+        battery_to_household = battery_to_geyser = battery_to_aircon = 0.0
+        grid_to_household = grid_to_geyser = grid_to_aircon = 0.0
         grid = curtailed = 0.0
         peak_load = peak_grid = 0.0
         peak_inverter_load = 0.0
@@ -478,24 +523,30 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
                     soc_shed += geyser_h
                     geyser_h = 0.0
 
-            load = non_h + geyser_h
+            aircon_h = aircon[h]
+            load = non_h + geyser_h + aircon_h
             peak_load = max(peak_load, load)
             peak_inverter_load = max(peak_inverter_load, load)
 
-            # Allocate PV to non-geyser load, then geyser, then battery.
+            # Allocate PV to household, then geyser, then aircon, then battery.
             direct_non = min(non_h, p)
             remaining_pv = max(0.0, p - direct_non)
             direct_geyser = min(geyser_h, remaining_pv)
             remaining_pv = max(0.0, remaining_pv - direct_geyser)
+            direct_aircon = min(aircon_h, remaining_pv)
+            remaining_pv = max(0.0, remaining_pv - direct_aircon)
+
             remaining_non = max(0.0, non_h - direct_non)
             remaining_geyser = max(0.0, geyser_h - direct_geyser)
-            remaining_load = remaining_non + remaining_geyser
+            remaining_aircon = max(0.0, aircon_h - direct_aircon)
+            remaining_load = remaining_non + remaining_geyser + remaining_aircon
 
-            pv_direct += direct_non + direct_geyser
+            pv_direct += direct_non + direct_geyser + direct_aircon
             pv_to_geyser += direct_geyser
+            pv_to_aircon += direct_aircon
 
-            battery_to_non_h = battery_to_geyser_h = 0.0
-            grid_to_non_h = grid_to_geyser_h = 0.0
+            battery_to_non_h = battery_to_geyser_h = battery_to_aircon_h = 0.0
+            grid_to_non_h = grid_to_geyser_h = grid_to_aircon_h = 0.0
 
             if remaining_pv > 0:
                 room = max(0.0, args.battery_kwh - start_soc)
@@ -511,20 +562,30 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
                 discharge_output += delivered
 
                 battery_to_non_h = min(remaining_non, delivered)
-                battery_to_geyser_h = min(remaining_geyser, max(0.0, delivered - battery_to_non_h))
+                delivered_left = max(0.0, delivered - battery_to_non_h)
+                battery_to_geyser_h = min(remaining_geyser, delivered_left)
+                delivered_left = max(0.0, delivered_left - battery_to_geyser_h)
+                battery_to_aircon_h = min(remaining_aircon, delivered_left)
+
                 remaining_non -= battery_to_non_h
                 remaining_geyser -= battery_to_geyser_h
-                remaining = max(0.0, remaining_non + remaining_geyser)
+                remaining_aircon -= battery_to_aircon_h
+                remaining = max(0.0, remaining_non + remaining_geyser + remaining_aircon)
                 if remaining > 0:
                     grid_to_non_h = min(remaining_non, remaining)
-                    grid_to_geyser_h = min(remaining_geyser, max(0.0, remaining - grid_to_non_h))
-                    grid += grid_to_non_h + grid_to_geyser_h
-                    peak_grid = max(peak_grid, grid_to_non_h + grid_to_geyser_h)
+                    remaining -= grid_to_non_h
+                    grid_to_geyser_h = min(remaining_geyser, remaining)
+                    remaining -= grid_to_geyser_h
+                    grid_to_aircon_h = min(remaining_aircon, remaining)
+                    grid += grid_to_non_h + grid_to_geyser_h + grid_to_aircon_h
+                    peak_grid = max(peak_grid, grid_to_non_h + grid_to_geyser_h + grid_to_aircon_h)
 
             battery_to_household += battery_to_non_h
             battery_to_geyser += battery_to_geyser_h
+            battery_to_aircon += battery_to_aircon_h
             grid_to_household += grid_to_non_h
             grid_to_geyser += grid_to_geyser_h
+            grid_to_aircon += grid_to_aircon_h
             min_soc = min(min_soc, start_soc)
             max_soc = max(max_soc, start_soc)
 
@@ -539,12 +600,16 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
         m = day.month
         for key, value in {
             "pv": day_pv, "load": day_load, "geyser": sum(actual_geyser.values()),
+            "aircon": day_aircon,
             "pv_direct": pv_direct, "pv_to_geyser": pv_to_geyser,
+            "pv_to_aircon": pv_to_aircon,
             "charge": charge_input, "discharge": discharge_output,
             "battery_to_household": battery_to_household,
             "battery_to_geyser": battery_to_geyser,
+            "battery_to_aircon": battery_to_aircon,
             "grid_to_household": grid_to_household,
-            "grid_to_geyser": grid_to_geyser, "grid": grid,
+            "grid_to_geyser": grid_to_geyser,
+            "grid_to_aircon": grid_to_aircon, "grid": grid,
             "curtailed": curtailed, "geyser_shed": geyser_shed,
         }.items():
             annual[key] += value
@@ -552,6 +617,7 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
 
         daily.append({
             "date": str(day), "pv_kwh": day_pv, "load_kwh": day_load,
+            "aircon_kwh": day_aircon,
             "geyser_kwh": sum(actual_geyser.values()),
             "geyser_target_kwh": geyser_target, "geyser_shed_kwh": geyser_shed,
             "pv_direct_kwh": pv_direct, "pv_to_geyser_kwh": pv_to_geyser,
@@ -580,16 +646,20 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
     change below the main flow.
     """
     pv_kwh = annual["pv"]
-    household_kwh = annual["load"] - annual["geyser"]
+    aircon_kwh = annual["aircon"]
+    household_kwh = annual["load"] - annual["geyser"] - aircon_kwh
     geyser_kwh = annual["geyser"]
-    pv_to_household = annual["pv_direct"] - annual["pv_to_geyser"]
+    pv_to_household = annual["pv_direct"] - annual["pv_to_geyser"] - annual["pv_to_aircon"]
     pv_to_geyser = annual["pv_to_geyser"]
+    pv_to_aircon = annual["pv_to_aircon"]
     battery_charge = annual["charge"]
     battery_discharge = annual["discharge"]
     battery_to_household = annual["battery_to_household"]
     battery_to_geyser = annual["battery_to_geyser"]
+    battery_to_aircon = annual["battery_to_aircon"]
     grid_to_household = annual["grid_to_household"]
     grid_to_geyser = annual["grid_to_geyser"]
+    grid_to_aircon = annual["grid_to_aircon"]
     grid_import = annual["grid"]
     curtailed = annual["curtailed"]
 
@@ -599,22 +669,23 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
     # Hard reconciliation checks. These make the chart fail loudly rather
     # than silently displaying an energy-flow error.
     checks = {
-        "PV": pv_to_household + pv_to_geyser + battery_charge + curtailed - pv_kwh,
+        "PV": pv_to_household + pv_to_geyser + pv_to_aircon + battery_charge + curtailed - pv_kwh,
         "household": pv_to_household + battery_to_household + grid_to_household - household_kwh,
         "geyser": pv_to_geyser + battery_to_geyser + grid_to_geyser - geyser_kwh,
-        "grid": grid_to_household + grid_to_geyser - grid_import,
-        "battery": battery_to_household + battery_to_geyser - battery_discharge,
+        "aircon": pv_to_aircon + battery_to_aircon + grid_to_aircon - aircon_kwh,
+        "grid": grid_to_household + grid_to_geyser + grid_to_aircon - grid_import,
+        "battery": battery_to_household + battery_to_geyser + battery_to_aircon - battery_discharge,
     }
     for name, error in checks.items():
         if abs(error) > 1e-6:
             raise RuntimeError(f"Sankey {name} reconciliation failed: {error:.9f} kWh")
 
     # Keep the same dark, compact visual language as the existing Step 6 chart.
-    fig, ax = plt.subplots(figsize=(14, 7.5))
+    fig, ax = plt.subplots(figsize=(14, 9.0))
     fig.patch.set_facecolor("#11161C")
     ax.set_facecolor("#11161C")
     ax.set_xlim(0, 160)
-    ax.set_ylim(0, 86)
+    ax.set_ylim(-12, 88)
     ax.axis("off")
 
     pv_color = "#F5B642"
@@ -628,7 +699,7 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
     text_muted = "#A8AFB8"
 
     largest = max(pv_kwh, grid_import, battery_discharge, battery_charge,
-                  household_kwh, geyser_kwh, curtailed, 1.0)
+                  household_kwh, geyser_kwh, aircon_kwh, curtailed, 1.0)
     flow_scale = 31.0 / largest
     node_width = 27.0
     left_x = 6.0
@@ -648,10 +719,8 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
         ax.add_patch(patch)
         ax.text(x + 2.3, cy + 2.5, title.upper(), color="#E9EDF2",
                 fontsize=7.3, fontweight="bold", ha="left", va="center", zorder=5)
-        ax.text(x + 2.3, cy - 1.8, f"{value:.1f}", color="#FFFFFF",
+        ax.text(x + 2.3, cy - 1.8, f"{value:,.0f}", color="#FFFFFF",
                 fontsize=15, fontweight="bold", ha="left", va="center", zorder=5)
-        ax.text(x + 2.3, cy - 5.2, "kWh", color="#E0E4EA",
-                fontsize=7.5, ha="left", va="center", zorder=5)
         return {"x0": x, "x1": x + node_width,
                 "y0": cy - nh / 2, "y1": cy + nh / 2, "h": nh}
 
@@ -659,10 +728,11 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
     battery_out_box = node(left_x, 39, "Battery out", battery_discharge, battery_color)
     grid_box = node(left_x, 21, "Grid", grid_import, grid_color)
 
-    household_box = node(right_x, 58, "Household", household_kwh, household_color)
-    geyser_box = node(right_x, 40, "Geyser", geyser_kwh, geyser_color)
-    battery_in_box = node(right_x, 22, "Battery in", battery_charge, battery_color)
-    curtailed_box = node(right_x, 8, "Curtailed", curtailed, curtail_color) if curtailed > 1e-9 else None
+    household_box = node(right_x, 66, "Household", household_kwh, household_color)
+    geyser_box = node(right_x, 50, "Geyser", geyser_kwh, geyser_color)
+    aircon_box = node(right_x, 34, "Aircon", aircon_kwh, "#B58AE6") if aircon_kwh > 1e-9 else None
+    battery_in_box = node(right_x, 18, "Battery in", battery_charge, battery_color)
+    curtailed_box = node(right_x, 2, "Curtailed", curtailed, curtail_color) if curtailed > 1e-9 else None
 
     def flow_slots(box, values, total_value, top=True):
         total_value = max(float(total_value), 1e-12)
@@ -712,15 +782,15 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
         ))
 
     pv_out = flow_slots(
-        pv_box, [pv_to_household, pv_to_geyser, battery_charge, curtailed],
+        pv_box, [pv_to_household, pv_to_geyser, pv_to_aircon, battery_charge, curtailed],
         pv_kwh
     )
     battery_out = flow_slots(
-        battery_out_box, [battery_to_household, battery_to_geyser],
+        battery_out_box, [battery_to_household, battery_to_geyser, battery_to_aircon],
         battery_discharge
     )
     grid_out = flow_slots(
-        grid_box, [grid_to_household, grid_to_geyser], grid_import
+        grid_box, [grid_to_household, grid_to_geyser, grid_to_aircon], grid_import
     )
 
     house_in = flow_slots(
@@ -731,19 +801,29 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
         geyser_box, [pv_to_geyser, battery_to_geyser, grid_to_geyser],
         geyser_kwh, top=False
     )
+    aircon_in = flow_slots(
+        aircon_box, [pv_to_aircon, battery_to_aircon, grid_to_aircon],
+        aircon_kwh, top=False
+    ) if aircon_box else [None, None, None]
     batt_in = flow_slots(battery_in_box, [battery_charge], battery_charge, top=False)
     curt_in = flow_slots(curtailed_box, [curtailed], curtailed, top=False) if curtailed_box else [None]
 
     ribbon(pv_box, pv_out[0], household_box, house_in[0], pv_color)
     ribbon(pv_box, pv_out[1], geyser_box, geyser_in[0], pv_color, 0.50)
-    ribbon(pv_box, pv_out[2], battery_in_box, batt_in[0], battery_color, 0.62)
+    if aircon_box:
+        ribbon(pv_box, pv_out[2], aircon_box, aircon_in[0], "#B58AE6", 0.54)
+    ribbon(pv_box, pv_out[3], battery_in_box, batt_in[0], battery_color, 0.62)
     if curtailed_box:
-        ribbon(pv_box, pv_out[3], curtailed_box, curt_in[0], curtail_color, 0.48)
+        ribbon(pv_box, pv_out[4], curtailed_box, curt_in[0], curtail_color, 0.48)
 
     ribbon(battery_out_box, battery_out[0], household_box, house_in[1], battery_color, 0.60)
     ribbon(battery_out_box, battery_out[1], geyser_box, geyser_in[1], battery_color, 0.52)
+    if aircon_box:
+        ribbon(battery_out_box, battery_out[2], aircon_box, aircon_in[1], "#B58AE6", 0.54)
     ribbon(grid_box, grid_out[0], household_box, house_in[2], grid_color, 0.55)
     ribbon(grid_box, grid_out[1], geyser_box, geyser_in[2], grid_color, 0.50)
+    if aircon_box:
+        ribbon(grid_box, grid_out[2], aircon_box, aircon_in[2], grid_color, 0.50)
 
     ax.text(80, 80.5, "PVGIS — Annual Aggregate Energy Flow",
             color=text_primary, fontsize=12, fontweight="bold",
@@ -752,15 +832,15 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
             color=text_muted, fontsize=7.5, ha="center", va="center")
 
     if battery_losses > 1e-9:
-        ax.text(80, 5.0, f"Battery losses  {battery_losses:.1f} kWh",
+        ax.text(80, -4.0, f"Battery losses  {battery_losses:.1f} kWh",
                 color=text_muted, fontsize=7.5, ha="center", va="center")
     if abs(net_soc_change) > 1e-9:
         sign = "+" if net_soc_change > 0 else "−"
-        ax.text(80, 2.8, f"Net battery SOC change  {sign}{abs(net_soc_change):.1f} kWh",
+        ax.text(80, -6.2, f"Net battery SOC change  {sign}{abs(net_soc_change):.1f} kWh",
                 color=text_muted, fontsize=7.2, ha="center", va="center")
 
     footer = f"{battery_kwh:.0f} kWh usable battery  •  {inverter_kw:.0f} kW inverter  •  {reserve * 100:.0f}% reserve"
-    ax.text(80, 0.8, footer, color=text_muted, fontsize=7.2,
+    ax.text(80, -9.0, footer, color=text_muted, fontsize=7.2,
             ha="center", va="center")
 
     path = out_dir / f"pvgis {annual['year']} annual sankey.png"
@@ -775,16 +855,20 @@ def make_sankey_chart(out_dir, annual, start_soc, end_soc, inverter_kw, battery_
             ["PV generation", pv_kwh],
             ["Household load", household_kwh],
             ["Geyser load", geyser_kwh],
+            ["Aircon load", aircon_kwh],
             ["PV to household", pv_to_household],
             ["PV to geyser", pv_to_geyser],
+            ["PV to aircon", pv_to_aircon],
             ["PV to battery", battery_charge],
             ["PV curtailed", curtailed],
             ["Battery to household", battery_to_household],
             ["Battery to geyser", battery_to_geyser],
+            ["Battery to aircon", battery_to_aircon],
             ["Battery discharge", battery_discharge],
             ["Battery losses", battery_losses],
             ["Grid to household", grid_to_household],
             ["Grid to geyser", grid_to_geyser],
+            ["Grid to aircon", grid_to_aircon],
             ["Grid import", grid_import],
             ["Starting SOC", start_soc],
             ["Ending SOC", end_soc],
@@ -807,8 +891,10 @@ def write_dashboard_json(out_dir, year, base_info, daily, monthly, annual,
         "household_load_kwh": annual["load"],
         "geyser_used_kwh": annual["geyser"],
         "geyser_shed_kwh": annual["geyser_shed"],
+        "aircon_load_kwh": annual["aircon"],
         "direct_pv_to_load_kwh": annual["pv_direct"],
         "direct_pv_to_geyser_kwh": annual["pv_to_geyser"],
+        "direct_pv_to_aircon_kwh": annual["pv_to_aircon"],
         "battery_charge_input_kwh": annual["charge"],
         "battery_discharge_output_kwh": annual["discharge"],
         "grid_import_kwh": annual["grid"],
@@ -834,6 +920,7 @@ def write_dashboard_json(out_dir, year, base_info, daily, monthly, annual,
                 "end_date": row[4],
                 "grid_import_kwh": row[0],
                 "pv_generation_kwh": row[1],
+                "aircon_load_kwh": row[5],
                 "minimum_end_soc_kwh": row[2],
             }
             for rank, row in enumerate(worst_windows[:10], start=1)
@@ -849,6 +936,12 @@ def main():
     config = load_config()
     solar_defaults = load_solar_defaults(config)
     args = parse_args(solar_defaults)
+    args.aircon_profile = {}
+    aircon_csv_path = None
+    if args.include_aircon:
+        aircon_csv_path = (Path(args.aircon_csv).expanduser() if args.aircon_csv
+                           else Path(__file__).resolve().parent / "sandbaai_ac_hourly_profile_2025.csv")
+        args.aircon_profile = load_aircon_profile(aircon_csv_path, args.year)
     db = Path(args.db).expanduser() if args.db else load_db_path(config)
     out = Path(args.output_dir).expanduser()
     cache = Path(args.pv_cache).expanduser() if args.pv_cache else out / "pvgis cache"
@@ -896,6 +989,11 @@ def main():
     print(f"Measured non-geyser:        {load_profile['non_geyser_kwh']:.3f} kWh")
     print(f"Projection table:           {PROJECTION_TABLE}")
     print(f"Projection days available:  {len(daily_projection)}")
+    if args.include_aircon:
+        print(f"Aircon load included:       YES ({aircon_csv_path})")
+        print(f"Aircon annual profile:      {sum(args.aircon_profile.values()):.1f} kWh")
+    else:
+        print("Aircon load included:       NO (default)")
     print()
 
 
@@ -917,8 +1015,8 @@ def main():
             "end_soc_kwh": month_days[-1]["end_soc_kwh"] if month_days else 0.0,
         }
         row.update({k + "_kwh": d[k] for k in
-                    ["pv", "load", "geyser", "pv_direct", "pv_to_geyser",
-                     "charge", "discharge", "grid", "curtailed", "geyser_shed"]})
+                    ["pv", "load", "geyser", "aircon", "pv_direct", "pv_to_geyser",
+                     "pv_to_aircon", "charge", "discharge", "grid", "curtailed", "geyser_shed"]})
         monthly_rows.append(row)
     write_csv(out / f"pvgis {args.year} monthly simulation.csv",
               monthly_rows, list(monthly_rows[0].keys()))
@@ -937,13 +1035,14 @@ def main():
     print()
 
     print("Monthly results:")
-    print("Month  PV kWh  Load kWh  Grid kWh  End-of-month SOC")
-    print("-----  ------  --------  --------  ----------------")
+    print("Month  PV kWh  Load kWh  AC kWh  Grid kWh  End-of-month SOC")
+    print("-----  ------  --------  ------  --------  ----------------")
     for row in monthly_rows:
         month = row["month"]
         end_day = [x for x in daily if datetime.fromisoformat(x["date"]).month == month][-1]
         print(f"{month:>5}  {row['pv_kwh']:>6.1f}  {row['load_kwh']:>8.1f}  "
-              f"{row['grid_kwh']:>8.1f}  {end_day['end_soc_kwh']:>16.2f}")
+              f"{row['aircon_kwh']:>6.1f}  {row['grid_kwh']:>8.1f}  "
+              f"{end_day['end_soc_kwh']:>16.2f}")
 
     print()
     print("Annual results:")
@@ -951,6 +1050,7 @@ def main():
     print(f"Household load:             {annual['load']:.1f} kWh")
     print(f"Geyser energy actually used: {annual['geyser']:.1f} kWh")
     print(f"Geyser energy shed/deferred: {annual['geyser_shed']:.1f} kWh")
+    print(f"Aircon energy:               {annual['aircon']:.1f} kWh")
     print(f"Direct PV to load:          {annual['pv_direct']:.1f} kWh")
     print(f"Direct PV to geyser:        {annual['pv_to_geyser']:.1f} kWh")
     print(f"Battery charge input:       {annual['charge']:.1f} kWh")
@@ -978,10 +1078,9 @@ def main():
                 min(x["end_soc_kwh"] for x in chunk),
                 chunk[0]["date"],
                 chunk[-1]["date"],
+                sum(x["aircon_kwh"] for x in chunk),
             ))
         windows.sort(reverse=True)
-        # Greedily retain the highest-import windows while excluding dates
-        # already represented by a worse-ranked period.
         selected_windows = []
         occupied_dates = set()
         for candidate in windows:
@@ -996,10 +1095,11 @@ def main():
                     break
         windows = selected_windows
         print(f"Worst non-overlapping {window}-day periods by grid import:")
-        print("Start       End         Grid kWh  PV kWh  Min end SOC")
-        print("----------  ----------  --------  ------  -----------")
+        print("Start       End         Grid kWh  PV kWh  AC kWh  Min end SOC")
+        print("----------  ----------  --------  ------  ------  -----------")
         for w in windows:
-            print(f"{w[3]}  {w[4]}  {w[0]:>8.1f}  {w[1]:>6.1f}  {w[2]:>11.2f}")
+            print(f"{w[3]}  {w[4]}  {w[0]:>8.1f}  {w[1]:>6.1f}  "
+                  f"{w[5]:>6.1f}  {w[2]:>11.2f}")
         print()
 
     base_info = {
@@ -1020,6 +1120,8 @@ def main():
         "geyser_load_shed_kw": args.geyser_load_shed_kw,
         "geyser_min_soc_pct": args.geyser_min_soc * 100,
         "geyser_pv_surplus_only": args.geyser_pv_surplus_only,
+        "aircon_included": args.include_aircon,
+        "aircon_profile_kwh": sum(args.aircon_profile.values()),
         "measured_load_day": load_profile["date"],
         "measured_daily_load_kwh": load_profile["total_kwh"],
         "measured_geyser_kwh": load_profile["geyser_kwh"],
@@ -1032,14 +1134,24 @@ def main():
     )
     print(f"Dashboard data:             {dashboard_json}")
 
-    print("Lowest-SOC / highest-grid winter days:")
+    print("Lowest-SOC days:")
+    print("Date        PV kWh  Grid kWh  End SOC  Geyser kWh  AC kWh")
+    print("----------  ------  --------  -------  ----------  ------")
+    for x in worst_soc[:10]:
+        print(f"{x['date']}  {x['pv_kwh']:>6.1f}  {x['grid_kwh']:>8.1f}  "
+              f"{x['end_soc_kwh']:>7.2f}  {x['geyser_kwh']:>10.2f}  "
+              f"{x['aircon_kwh']:>6.2f}")
+    print()
+
+    print("Highest-grid winter days:")
     winter_days = [x for x in daily if 5 <= datetime.fromisoformat(x["date"]).month <= 8]
     winter_days.sort(key=lambda x: (-x["grid_kwh"], x["end_soc_kwh"]))
-    print("Date        PV kWh  Grid kWh  End SOC  Geyser kWh")
-    print("----------  ------  --------  -------  ----------")
+    print("Date        PV kWh  Grid kWh  End SOC  Geyser kWh  AC kWh")
+    print("----------  ------  --------  -------  ----------  ------")
     for x in winter_days[:15]:
         print(f"{x['date']}  {x['pv_kwh']:>6.1f}  {x['grid_kwh']:>8.1f}  "
-              f"{x['end_soc_kwh']:>7.2f}  {x['geyser_kwh']:>10.2f}")
+              f"{x['end_soc_kwh']:>7.2f}  {x['geyser_kwh']:>10.2f}  "
+              f"{x['aircon_kwh']:>6.2f}")
     print()
     print("PVGIS source:")
     print("  Joint Research Centre / European Commission, PVGIS 5.3")
