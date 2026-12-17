@@ -1,0 +1,11 @@
+[Unit]
+Description=Check solar collection and usage alerts every two hours
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=2h
+Persistent=true
+Unit=solar-alert-check.service
+
+[Install]
+WantedBy=timers.target

@@ -17,8 +17,10 @@ hover values. Its Summary page
 shows average use across complete days, the geyser share, peak daily total and
 rest-of-house power, latest reading and database coverage, yesterday's energy
 split, and the 15 largest timestamp gaps over five minutes from the database
-integrity check. Live power is shown as stacked per-minute average bars like the
-emailed plot. Hovering a live, daily or monthly bar shows geyser, non-geyser and
+integrity check. Yesterday's use is compared with the preceding 30 complete
+days when at least seven baseline days are available. It also shows the last
+five days of per-day reading coverage, the last five extractor runs, and whether readings
+are current, delayed, or stale. Hovering a live, daily or monthly bar shows geyser, non-geyser and
 total values. The charts use the
 existing blue/orange series colors; geyser readings below 20 W are treated as
 zero, matching the analysis scripts. It refreshes live power every 30 seconds
@@ -61,6 +63,8 @@ its source data on the mini with
 the `full battery` CSV in `solar report/outage simulation/`. This is a planning
 estimate based on historical PVGIS weather and projected load, not a guarantee
 of real outage performance.
+Both simulation pages are labelled as planning outputs rather than live
+equipment telemetry and show the source data's generation time.
 
 Copy the dashboard files from the project checkout to the Pi-hole mini (or the
 Mac mini that hosts the database), then start it from the project directory.
@@ -394,14 +398,22 @@ the local PostgreSQL database. Times are in `Africa/Johannesburg`:
 |---|---|---|
 | 22:00 | `solar-db-backup.timer` | Creates a PostgreSQL custom-format dump in `~/solar-backups/` |
 | 05:00 | `solar-health-check.timer` | Emails the database integrity and coverage report |
-| 05:05 | `solar-analysis.timer` | Rebuilds analysis tables and emails the complete output |
-| 05:10 | `solar-report.timer` | Emails report output with the generated PNG charts attached |
+| 05:05 | `solar-analysis.timer` | Rebuilds analysis tables silently; output is in the systemd journal |
+| 05:10 | `solar-report.timer` | Regenerates charts and dashboard analysis silently; output is in the systemd journal |
+| 05:20 | `solar-stacked-plot.timer` | Regenerates yesterday's stacked chart silently |
+| Every 2 hours | `solar-alert-check.timer` | Checks collection health and unusual daily use; sends incident alerts by email and ntfy |
 | 05:15 on the first | `solar-usage-projection.timer` | Updates the monthly measured usage projection, runs the 2023 PVGIS and outage simulations, and emails all output |
 
-The health check, analysis, report and monthly projection emails go through the
-configured Gmail `msmtp` account to `mike@hewitson.co.za` and
-`hewitson.is.me@gmail.com`. The report runner also sends an ntfy alert if report
-generation fails, any chart is missing, or email delivery fails. The ntfy topic is read from the mini's
+The health-check and monthly projection emails go through the configured Gmail
+`msmtp` account to `mike@hewitson.co.za` and `hewitson.is.me@gmail.com`. Daily
+analysis and chart reports are stored as files and journal output, without
+routine email. The alert checker notifies both addresses and the configured
+ntfy topic when readings are stale for more than four hours, an extraction
+fails or rejects rows, or completed-day total or geyser use is at least twice
+its recent baseline (with a minimum absolute-use threshold). Each alert is sent
+once until that condition clears; state is kept in
+`~/.local/state/solar-alerts.json`. Report generation
+failures and missing charts continue to send ntfy alerts. The ntfy topic is read from the mini's
 private `~/.config/solar-db-backup/ntfy.env`; the topic value is not stored in
 this README. Report output and CSV/PNG files are kept under
 `~/solar-health-check/solar report/`.
@@ -409,10 +421,15 @@ this README. Report output and CSV/PNG files are kept under
 Useful commands to inspect the daily jobs:
 
 ```bash
-systemctl list-timers --all --no-pager | grep -E 'solar-(db-backup|health-check|analysis|report)'
-sudo systemctl status solar-health-check.service solar-analysis.service solar-report.service --no-pager -l
-sudo journalctl -u solar-health-check.service -u solar-analysis.service -u solar-report.service -n 60 --no-pager
+systemctl list-timers --all --no-pager | grep -E 'solar-(db-backup|health-check|analysis|report|alert-check)'
+sudo systemctl status solar-health-check.service solar-analysis.service solar-report.service solar-alert-check.service --no-pager -l
+sudo journalctl -u solar-health-check.service -u solar-analysis.service -u solar-report.service -u solar-alert-check.service -n 60 --no-pager
 ```
+
+Deploy these updates to the Mac mini by running
+`./deploy_solar_dashboard_alerts_to_macmini.sh` from the project directory.
+It backs up replaced files, installs and enables the alert timer, and restarts
+the dashboard service.
 
 The systemd timers are persistent, so a scheduled run missed while the mini is
 off is started after it returns. The Tuya extractor remains on its separate

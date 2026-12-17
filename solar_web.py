@@ -192,11 +192,40 @@ def summary_data():
             ORDER BY gap_seconds DESC
             LIMIT 15
         """).fetchall()
+        recent_start = (datetime.now(TZ).date() - timedelta(days=13)).isoformat()
+        coverage_rows = con.execute(f"""
+            SELECT reading_date, COUNT(*), MIN(timestamp_sast), MAX(timestamp_sast)
+            FROM meter_readings
+            WHERE reading_date >= {sql_placeholder()}
+            GROUP BY reading_date ORDER BY reading_date
+        """, (recent_start,)).fetchall()
+        coverage_by_date = {str(row[0]): row for row in coverage_rows}
+        recent_reading_count = sum(int(row[1]) for row in coverage_rows)
+        recent_coverage = []
+        for offset in range(9, 14):
+            day = (datetime.fromisoformat(recent_start).date() + timedelta(days=offset)).isoformat()
+            row = coverage_by_date.get(day)
+            recent_coverage.append({
+                "date": day,
+                "readings": int(row[1]) if row else 0,
+                "first": str(row[2]) if row else None,
+                "last": str(row[3]) if row else None,
+            })
+        extraction_runs = con.execute("""
+            SELECT source_file, started_at, completed_at, rows_read, rows_inserted,
+                   rows_updated, rows_rejected, status, notes
+            FROM extraction_runs ORDER BY id DESC LIMIT 5
+        """).fetchall()
     finally:
         con.close()
     complete = [r for r in daily if bool(r[6])]
     yesterday_date = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()
     yesterday_row = next((r for r in daily if str(r[0]) == yesterday_date), None)
+    baseline_rows = [r for r in daily if bool(r[6]) and str(r[0]) < yesterday_date][-30:]
+    recent_baseline = (
+        sum(as_float(r[1]) for r in baseline_rows) / len(baseline_rows)
+        if baseline_rows else None
+    )
     total = sum(as_float(r[1]) for r in complete)
     geyser = sum(as_float(r[2]) for r in complete)
     house = sum(as_float(r[3]) for r in complete)
@@ -210,6 +239,12 @@ def summary_data():
         "yesterday_total_kwh": as_float(yesterday_row[1]) if yesterday_row else None,
         "yesterday_geyser_kwh": as_float(yesterday_row[2]) if yesterday_row else None,
         "yesterday_house_kwh": as_float(yesterday_row[3]) if yesterday_row else None,
+        "recent_baseline_kwh": recent_baseline,
+        "recent_baseline_days": len(baseline_rows),
+        "yesterday_vs_baseline_pct": (
+            100 * (as_float(yesterday_row[1]) - recent_baseline) / recent_baseline
+            if yesterday_row and bool(yesterday_row[6]) and len(baseline_rows) >= 7 and recent_baseline else None
+        ),
         "complete_days": n,
         "avg_total_kwh": total / n if n else 0,
         "avg_geyser_kwh": geyser / n if n else 0,
@@ -226,6 +261,15 @@ def summary_data():
             {"previous": str(row[0]), "current": str(row[1]), "gap_seconds": float(row[2])}
             for row in timestamp_gaps
         ],
+        "recent_coverage": recent_coverage,
+        "recent_reading_count": recent_reading_count,
+        "extraction_runs": [
+            {"source": str(row[0]), "started_at": str(row[1]), "completed_at": str(row[2]) if row[2] else None,
+             "rows_read": row[3], "inserted": row[4], "updated": row[5], "rejected": row[6],
+             "status": str(row[7]), "notes": str(row[8] or "")}
+            for row in extraction_runs
+        ],
+        "generated_at": datetime.now(TZ).isoformat(),
     }
 
 

@@ -74,6 +74,13 @@
         <article class="metric-card"><div class="eyebrow">DATABASE COVERAGE</div><div class="metric-value date-value" id="coverageRange">—</div><div class="metric-note"><span id="readingCount">—</span> readings · <span id="completeDays">—</span> complete days</div></article>
       </div>
       <section class="panel analysis-panel summary-gaps">
+        <div class="section-head compact"><div><div class="eyebrow">SYSTEM HEALTH</div><h2>Recent collection</h2><p id="healthUpdated">Checking latest meter and extractor status.</p></div></div>
+        <div class="health-cards" id="healthCards"></div>
+        <div class="table-scroll health-table"><table><thead><tr><th>Date</th><th>Readings</th><th>First reading · SAST</th><th>Last reading · SAST</th></tr></thead><tbody id="coverageRows"></tbody></table></div>
+        <div class="section-head compact health-subhead"><div><h2>Recent extraction runs</h2><p>Failed runs and rejected readings are highlighted.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Started · SAST</th><th>Status</th><th>Read</th><th>Inserted</th><th>Updated</th><th>Rejected</th><th>Notes</th></tr></thead><tbody id="extractionRows"></tbody></table></div>
+      </section>
+      <section class="panel analysis-panel summary-gaps">
         <div class="section-head compact"><div><div class="eyebrow">DATABASE INTEGRITY</div><h2>Largest timestamp gaps</h2><p>Up to 15 longest gaps over five minutes, matching the database check.</p></div></div>
         <div class="table-scroll"><table><thead><tr><th>Gap · HH:MM:SS</th><th>Previous timestamp · SAST</th><th>Next timestamp · SAST</th></tr></thead><tbody id="timestampGapRows"></tbody></table></div>
       </section>
@@ -90,7 +97,7 @@
       </section>
     </section>
     <section class="pvgis-page" id="pvgisPage" hidden>
-      <div class="summary-intro"><div class="eyebrow">HISTORICAL SOLAR SIMULATION</div><h2>PVGIS Analysis</h2><p id="pvgisUpdated">2023 PVGIS weather profile combined with the projected household load.</p></div>
+      <div class="summary-intro"><div class="eyebrow">PLANNING SIMULATION · NOT LIVE EQUIPMENT TELEMETRY</div><h2>PVGIS Analysis</h2><p id="pvgisUpdated">2023 PVGIS weather profile combined with the projected household load.</p></div>
       <section class="panel analysis-panel">
         <div class="section-head compact"><div><div class="eyebrow">MODEL INPUTS</div><h2>Base information</h2></div></div>
         <div class="pvgis-base-grid" id="pvgisBase"></div>
@@ -113,7 +120,7 @@
       </section>
     </section>
     <section class="pvgis-page" id="outagePage" hidden>
-      <div class="summary-intro"><div class="eyebrow">GRID RESILIENCE</div><h2>Outage Simulation</h2><p id="outageUpdated">Historical PVGIS weather and projected household demand.</p></div>
+      <div class="summary-intro"><div class="eyebrow">PLANNING SIMULATION · NOT LIVE EQUIPMENT TELEMETRY</div><h2>Outage Simulation</h2><p id="outageUpdated">Historical PVGIS weather and projected household demand.</p></div>
       <section class="panel analysis-panel">
         <div class="section-head compact"><div><div class="eyebrow">MODEL INPUTS</div><h2>Base information</h2></div></div>
         <div class="pvgis-base-grid" id="outageBase"></div>

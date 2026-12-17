@@ -1,5 +1,5 @@
 [Unit]
-Description=Solar daily stacked power plot email
+Description=Generate Solar daily stacked power plot silently
 Wants=network-online.target
 After=network-online.target postgresql.service
 
