@@ -4,6 +4,7 @@ Battery-size sensitivity test using the existing PVGIS Hermanus simulation.
 
 Runs the same 2023 PVGIS east/west solar profile and measured household
 load against several usable battery sizes. Only battery capacity changes.
+The hourly AC profile is included by default; pass --no-aircon to disable it.
 
 Default battery sizes:
   10, 15, 20, 25 kWh usable
@@ -17,6 +18,7 @@ import csv
 from pathlib import Path
 
 from solar_db import database_label
+import solar_pvgis_simulation as pvgis
 
 
 def args():
@@ -24,20 +26,16 @@ def args():
     p.add_argument("--year", type=int, default=2023)
     p.add_argument("--batteries", default="10,15,20,25",
                    help="Comma-separated usable battery sizes in kWh")
-    p.add_argument("--script", default="solar_pvgis_simulation.py")
     p.add_argument("--output-dir", default="solar report/battery sensitivity")
+    p.add_argument("--no-aircon", action="store_true",
+                   help="Disable the default hourly AC profile")
+    p.add_argument("--aircon-csv", default=None,
+                   help="Hourly AC profile CSV; defaults to the project profile")
     return p.parse_args()
 
 
-def run_case(base_script, year, battery, root, solar_defaults, db_path, pv_cache):
-    # Import the centralised PVGIS simulation so the sensitivity test uses
-    # exactly the same PVGIS, load projection and energy-flow model.
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("solar_pvgis_simulation", base_script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
+def run_case(year, battery, root, solar_defaults, db_path, pv_cache,
+             aircon_profile):
     a = argparse.Namespace(
         year=year,
         db=str(db_path),
@@ -46,33 +44,22 @@ def run_case(base_script, year, battery, root, solar_defaults, db_path, pv_cache
         battery_kwh=battery,
         reserve=solar_defaults["reserve_frac"],
         inverter_kw=solar_defaults["inverter_kw"],
-        geyser_start=mod.GEYSER_START,
-        geyser_end=mod.GEYSER_END,
+        geyser_start=pvgis.GEYSER_START,
+        geyser_end=pvgis.GEYSER_END,
         geyser_max_kw=solar_defaults["geyser_max_kw"],
         geyser_min_soc=0.20,
         geyser_load_shed_kw=None,
         geyser_restart_kw=None,
         geyser_pv_surplus_only=False,
+        aircon_profile=aircon_profile,
     )
 
-    east_data, _, _ = mod.fetch_pvgis(
-        solar_defaults["east_kwp"], -90, year, pv_cache, False
-    )
-    west_data, _, _ = mod.fetch_pvgis(
-        solar_defaults["west_kwp"], 90, year, pv_cache, False
-    )
+    pv, _, _ = pvgis.build_pv_profile(year, solar_defaults, pv_cache)
 
-    east = mod.pvgis_hourly(east_data)
-    west = mod.pvgis_hourly(west_data)
-
-    pv = {}
-    for ts, p in east.items():
-        pv[(ts.date(), ts.hour)] = p + west.get(ts, 0.0)
-
-    hourly_shape = mod.load_complete_measured_day(db_path)
-    daily_projection = mod.load_daily_projection(db_path)
-    daily, annual, monthly, min_soc, max_soc = mod.simulate_year(
-    pv, hourly_shape, daily_projection, a, year
+    hourly_shape = pvgis.load_complete_measured_day(db_path)
+    daily_projection = pvgis.load_daily_projection(db_path)
+    daily, annual, monthly, min_soc, max_soc = pvgis.simulate_year(
+        pv, hourly_shape, daily_projection, a, year
     )
 
     june = monthly[6]
@@ -94,6 +81,7 @@ def run_case(base_script, year, battery, root, solar_defaults, db_path, pv_cache
         "battery_kwh": battery,
         "annual_pv_kwh": annual["pv"],
         "annual_load_kwh": annual["load"],
+        "annual_aircon_kwh": annual["aircon"],
         "annual_grid_kwh": annual["grid"],
         "annual_curtailed_kwh": annual["curtailed"],
         "annual_battery_charge_kwh": annual["charge"],
@@ -113,19 +101,16 @@ def run_case(base_script, year, battery, root, solar_defaults, db_path, pv_cache
 
 def main():
     a = args()
-    script_path = Path(a.script).expanduser().resolve()
-    root = script_path.parent
-
-    # Use the same centralised config.ini as solar_pvgis_simulation.py.
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("solar_pvgis_simulation", script_path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    config = mod.load_config()
-    solar_defaults = mod.load_solar_defaults(config)
-    db_path = mod.load_db_path(config)
+    root = Path(__file__).resolve().parent
+    config = pvgis.load_config()
+    solar_defaults = pvgis.load_solar_defaults(config)
+    db_path = pvgis.load_db_path(config)
     pv_cache = root / "solar report/pvgis/pvgis cache"
+    aircon_profile = {}
+    if not a.no_aircon:
+        aircon_csv = (Path(a.aircon_csv).expanduser() if a.aircon_csv
+                      else root / "sandbaai_ac_hourly_profile_2025.csv")
+        aircon_profile = pvgis.load_aircon_profile(aircon_csv, a.year)
 
     batteries = [float(x.strip()) for x in a.batteries.split(",") if x.strip()]
     if not batteries or any(b <= 0 for b in batteries):
@@ -151,7 +136,9 @@ def main():
     results = []
     for b in batteries:
         print(f"Running {b:g} kWh battery...")
-        r = run_case(script_path, a.year, b, root, solar_defaults, db_path, pv_cache)
+        r = run_case(
+            a.year, b, root, solar_defaults, db_path, pv_cache, aircon_profile
+        )
         results.append(r)
 
     fields = list(results[0].keys())

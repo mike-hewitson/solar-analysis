@@ -356,6 +356,56 @@ def outage_data():
     return {"year": year, "generated_at": base_info["generated_at"], "base_info": base_info, "worst_periods": worst}
 
 
+def battery_sensitivity_data():
+    path = ROOT / "solar report" / "battery sensitivity" / "battery sensitivity 2023.csv"
+    if not path.is_file():
+        raise FileNotFoundError(
+            "Battery sensitivity data is missing. Run ./.venv/bin/python "
+            "solar_battery_sensitivity.py --year 2023."
+        )
+
+    numeric_fields = (
+        "battery_kwh", "annual_pv_kwh", "annual_load_kwh", "annual_aircon_kwh",
+        "annual_grid_kwh", "annual_curtailed_kwh", "annual_battery_charge_kwh",
+        "annual_battery_discharge_kwh", "annual_pv_direct_kwh",
+        "annual_pv_to_geyser_kwh", "june_pv_kwh", "june_grid_kwh",
+        "june_curtailed_kwh", "min_soc_kwh", "max_soc_kwh",
+        "worst_14d_grid_kwh", "worst_14d_min_soc_kwh",
+    )
+    with path.open(newline="", encoding="utf-8") as handle:
+        source_rows = list(csv.DictReader(handle))
+    if not source_rows:
+        raise ValueError("Battery sensitivity CSV contains no scenarios.")
+
+    cases = []
+    for source in source_rows:
+        row = dict(source)
+        for field in numeric_fields:
+            value = row.get(field, "")
+            row[field] = float(value) if value not in (None, "") else None
+        cases.append(row)
+    cases.sort(key=lambda row: row["battery_kwh"])
+
+    baseline_capacity = cases[0]["battery_kwh"]
+    baseline_grid = cases[0]["annual_grid_kwh"]
+    for row in cases:
+        added_capacity = row["battery_kwh"] - baseline_capacity
+        row["annual_grid_saved_kwh"] = baseline_grid - row["annual_grid_kwh"]
+        row["grid_saved_per_added_kwh"] = (
+            row["annual_grid_saved_kwh"] / added_capacity
+            if added_capacity > 0 else None
+        )
+
+    return {
+        "year": 2023,
+        "generated_at": datetime.fromtimestamp(path.stat().st_mtime, TZ).isoformat(),
+        "baseline_battery_kwh": baseline_capacity,
+        "aircon_included": bool(cases[0].get("annual_aircon_kwh") or 0),
+        "aircon_kwh": cases[0].get("annual_aircon_kwh") or 0.0,
+        "cases": cases,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -395,9 +445,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_file(image_path, "image/png")
             elif parsed.path == "/api/outage":
                 self.send_json(outage_data())
+            elif parsed.path == "/api/battery-sensitivity":
+                self.send_json(battery_sensitivity_data())
             elif parsed.path == "/" or parsed.path == "/index.html":
                 self.send_file(WEB / "index.html", "text/html; charset=utf-8")
-            elif parsed.path in ("/style.css", "/app.js"):
+            elif parsed.path in ("/style.css", "/app.js", "/battery.js"):
                 name = parsed.path.lstrip("/")
                 mime = "text/css; charset=utf-8" if name.endswith("css") else "text/javascript; charset=utf-8"
                 self.send_file(WEB / name, mime)

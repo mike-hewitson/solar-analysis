@@ -41,6 +41,7 @@ from matplotlib.path import Path as MplPath
 from solar_db import connect_database
 
 
+SCRIPT_DIR = Path(__file__).resolve().parent
 PVGIS_URL = "https://re.jrc.ec.europa.eu/api/v5_3/seriescalc"
 LAT = -34.42
 LON = 19.24
@@ -57,7 +58,7 @@ GEYSER_END = 16       # exclusive
 
 def load_config():
     config = configparser.ConfigParser()
-    config_path = Path(__file__).resolve().parent / "config.ini"
+    config_path = SCRIPT_DIR / "config.ini"
     if not config_path.exists():
         raise FileNotFoundError(
             f"config.ini not found: {config_path}"
@@ -132,8 +133,11 @@ def parse_args(solar_defaults):
                    help="Minimum battery SOC fraction at which geyser may run from battery")
     p.add_argument("--geyser-pv-surplus-only", action="store_true",
                    help="Only run geyser when PV can cover non-geyser load plus geyser load")
-    p.add_argument("--include-aircon", action="store_true",
-                   help="Include the optional hourly air-conditioning load profile (off by default)")
+    p.add_argument("--include-aircon", dest="include_aircon", action="store_true",
+                   help="Include the hourly air-conditioning profile (the default)")
+    p.add_argument("--no-aircon", dest="include_aircon", action="store_false",
+                   help="Disable the hourly air-conditioning profile")
+    p.set_defaults(include_aircon=True)
     p.add_argument("--aircon-csv", default=None,
                    help="CSV air-conditioning hourly profile; defaults to sandbaai_ac_hourly_profile_2025.csv beside this script")
     p.add_argument("--no-download", action="store_true",
@@ -188,6 +192,23 @@ def fetch_pvgis(peakpower, aspect, year, cache_dir, no_download=False):
     with path.open("w", encoding="utf-8") as f:
         json.dump(data, f)
     return data, path, False
+
+
+def build_pv_profile(year, solar_defaults, cache_dir, no_download=False):
+    """Fetch both roof orientations and return PV by South African local hour."""
+    east_data, east_path, east_cached = fetch_pvgis(
+        solar_defaults["east_kwp"], -90, year, cache_dir, no_download
+    )
+    west_data, west_path, west_cached = fetch_pvgis(
+        solar_defaults["west_kwp"], 90, year, cache_dir, no_download
+    )
+    east = pvgis_hourly(east_data)
+    west = pvgis_hourly(west_data)
+    pv_by_local_hour = {
+        (ts.date(), ts.hour): power + west.get(ts, 0.0)
+        for ts, power in east.items()
+    }
+    return pv_by_local_hour, (east_path, east_cached), (west_path, west_cached)
 
 
 def pvgis_hourly(data):
@@ -940,7 +961,7 @@ def main():
     aircon_csv_path = None
     if args.include_aircon:
         aircon_csv_path = (Path(args.aircon_csv).expanduser() if args.aircon_csv
-                           else Path(__file__).resolve().parent / "sandbaai_ac_hourly_profile_2025.csv")
+                           else SCRIPT_DIR / "sandbaai_ac_hourly_profile_2025.csv")
         args.aircon_profile = load_aircon_profile(aircon_csv_path, args.year)
     db = Path(args.db).expanduser() if args.db else load_db_path(config)
     out = Path(args.output_dir).expanduser()
@@ -966,19 +987,11 @@ def main():
     print(f"Geyser PV-surplus-only:     {'YES' if args.geyser_pv_surplus_only else 'NO'}")
     print("Monthly household-demand model:")
 
-    east_data, east_path, east_cached = fetch_pvgis(
-        solar_defaults["east_kwp"], -90, args.year, cache, args.no_download
+    pv_by_local_hour, east_source, west_source = build_pv_profile(
+        args.year, solar_defaults, cache, args.no_download
     )
-    west_data, west_path, west_cached = fetch_pvgis(
-        solar_defaults["west_kwp"], 90, args.year, cache, args.no_download
-    )
-
-    east = pvgis_hourly(east_data)
-    west = pvgis_hourly(west_data)
-
-    pv_by_local_hour = {}
-    for ts, p in east.items():
-        pv_by_local_hour[(ts.date(), ts.hour)] = p + west.get(ts, 0.0)
+    east_path, east_cached = east_source
+    west_path, west_cached = west_source
 
     load_profile = load_complete_measured_day(db)
     daily_projection = load_daily_projection(db)
@@ -993,7 +1006,7 @@ def main():
         print(f"Aircon load included:       YES ({aircon_csv_path})")
         print(f"Aircon annual profile:      {sum(args.aircon_profile.values()):.1f} kWh")
     else:
-        print("Aircon load included:       NO (default)")
+        print("Aircon load included:       NO (disabled by --no-aircon)")
     print()
 
 

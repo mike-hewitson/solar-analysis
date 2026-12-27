@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run monthly projection, PVGIS and outage simulations, then email output."""
+"""Run monthly projection, PVGIS, outage and battery sensitivity simulations."""
 
 from datetime import datetime
 from email.message import EmailMessage
@@ -21,13 +21,12 @@ def main() -> int:
             [sys.executable, str(SCRIPT_DIR / "solar_usage_projection.py")],
         ),
         (
-            "PVGIS 2023 simulation (aircon included)",
+            "PVGIS 2023 simulation (AC included by default)",
             [
                 sys.executable,
                 str(SCRIPT_DIR / "solar_pvgis_simulation.py"),
                 "--year",
                 "2023",
-                "--include-aircon",
             ],
         ),
         (
@@ -35,6 +34,15 @@ def main() -> int:
             [
                 sys.executable,
                 str(SCRIPT_DIR / "solar_outage_simulation.py"),
+                "--year",
+                "2023",
+            ],
+        ),
+        (
+            "PVGIS 2023 battery sensitivity (AC included by default)",
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "solar_battery_sensitivity.py"),
                 "--year",
                 "2023",
             ],

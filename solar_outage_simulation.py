@@ -41,20 +41,17 @@ The geyser is still an energy model, not a physical thermal tank model.
 
 import argparse
 import csv
-import importlib.util
 from datetime import datetime
 from pathlib import Path
 
-
-DEFAULT_SCRIPT = "solar_pvgis_simulation.py"
+import solar_pvgis_simulation as pvgis_model
 
 
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--year", type=int, default=2023)
-    p.add_argument("--db", default="solar_meter.db")
-    p.add_argument("--script", default=DEFAULT_SCRIPT,
-                   help="PVGIS simulation script containing the shared model")
+    p.add_argument("--db", default=None,
+                   help="SQLite database path when SQLite is configured")
     p.add_argument("--pv-cache", default=None)
     p.add_argument("--output-dir", default="solar report/outage simulation")
     p.add_argument("--battery-kwh", type=float, default=15.0)
@@ -74,41 +71,17 @@ def parse_args():
         ),
     )
     p.add_argument("--no-download", action="store_true")
+    p.add_argument("--include-aircon", dest="include_aircon", action="store_true",
+                   help="Use AC in the grid-connected baseline and allow surplus-only AC during outages (default)")
+    p.add_argument("--no-aircon", dest="include_aircon", action="store_false",
+                   help="Disable AC in both the grid-connected baseline and outage periods")
+    p.add_argument("--aircon-csv", default=None,
+                   help="Hourly AC profile CSV; defaults to the project profile")
+    p.set_defaults(include_aircon=True)
     return p.parse_args()
 
 
-def load_model(path):
-    path = Path(path).expanduser().resolve()
-    if not path.exists():
-        raise FileNotFoundError(f"PVGIS simulation script not found: {path}")
-
-    spec = importlib.util.spec_from_file_location(
-        "solar_pvgis_shared_model", path
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def build_pv(mod, year, cache, no_download, solar_defaults):
-    east_data, _, _ = mod.fetch_pvgis(
-        solar_defaults["east_kwp"], -90, year, cache, no_download
-    )
-    west_data, _, _ = mod.fetch_pvgis(
-        solar_defaults["west_kwp"], 90, year, cache, no_download
-    )
-
-    east = mod.pvgis_hourly(east_data)
-    west = mod.pvgis_hourly(west_data)
-
-    pv = {}
-    for ts, value in east.items():
-        pv[(ts.date(), ts.hour)] = value + west.get(ts, 0.0)
-
-    return pv
-
-
-def build_scaled_load(mod, load_profile, projection, day):
+def build_scaled_load(load_profile, projection, day):
     """
     Retain the measured hourly shape while scaling the two load components
     independently to the projected energy for this calendar day.
@@ -146,6 +119,7 @@ def simulate_normal_year(mod, pv, load_profile, projection, args, year):
     ns.geyser_load_shed_kw = None
     ns.geyser_restart_kw = None
     ns.geyser_pv_surplus_only = False
+    ns.aircon_profile = args.aircon_profile
 
     daily, annual, monthly, min_soc, max_soc = mod.simulate_year(
         pv, load_profile, projection, ns, year
@@ -153,7 +127,7 @@ def simulate_normal_year(mod, pv, load_profile, projection, args, year):
     return daily, annual
 
 
-def simulate_outage(mod, pv, load_profile, projection, args,
+def simulate_outage(pv, load_profile, projection, args,
                     start_index, duration_days, normal_daily):
     """
     Simulate one outage beginning at start_index.
@@ -186,6 +160,8 @@ def simulate_outage(mod, pv, load_profile, projection, args,
     total_battery_discharge = 0.0
     total_unserved_house = 0.0
     total_curtailed = 0.0
+    total_aircon_available = 0.0
+    total_aircon_served = 0.0
 
     reserve_reached = False
     reserve_hour = None
@@ -198,7 +174,7 @@ def simulate_outage(mod, pv, load_profile, projection, args,
 
         day = datetime.fromisoformat(normal_daily[idx]["date"]).date()
         non_geyser, geyser_required = build_scaled_load(
-            mod, load_profile, projection, day
+            load_profile, projection, day
         )
 
         pv_day = {h: pv.get((day, h), 0.0) for h in range(24)}
@@ -206,12 +182,17 @@ def simulate_outage(mod, pv, load_profile, projection, args,
         day_pv = sum(pv_day.values())
         day_house = sum(non_geyser.values())
         day_geyser_required = geyser_required
+        aircon_by_hour = {
+            h: args.aircon_profile.get((day, h), 0.0) for h in range(24)
+        }
+        day_aircon_available = sum(aircon_by_hour.values())
 
         day_geyser_heated = 0.0
         day_charge = 0.0
         day_discharge = 0.0
         day_unserved = 0.0
         day_curtailed = 0.0
+        day_aircon_served = 0.0
 
         # The geyser is an optional thermal-storage load during an outage.
         # We don't need to model its normal hourly demand because any heating
@@ -232,11 +213,11 @@ def simulate_outage(mod, pv, load_profile, projection, args,
             if remaining_house > 0:
                 available = max(0.0, soc - reserve_kwh)
                 battery_draw = min(
-                    remaining_house / mod.BATTERY_EFF,
+                    remaining_house / pvgis_model.BATTERY_EFF,
                     available
                 )
                 soc -= battery_draw
-                delivered = battery_draw * mod.BATTERY_EFF
+                delivered = battery_draw * pvgis_model.BATTERY_EFF
                 day_discharge += delivered
                 total_battery_discharge += delivered
                 remaining_house -= delivered
@@ -251,9 +232,9 @@ def simulate_outage(mod, pv, load_profile, projection, args,
                 room = max(0.0, args.battery_kwh - soc)
                 charge_input = min(
                     surplus,
-                    room / mod.BATTERY_EFF
+                    room / pvgis_model.BATTERY_EFF
                 )
-                soc += charge_input * mod.BATTERY_EFF
+                soc += charge_input * pvgis_model.BATTERY_EFF
                 surplus -= charge_input
                 day_charge += charge_input
                 total_battery_charge_input += charge_input
@@ -269,6 +250,13 @@ def simulate_outage(mod, pv, load_profile, projection, args,
                 geyser_remaining -= geyser_heat
                 day_geyser_heated += geyser_heat
                 surplus -= geyser_heat
+
+            # AC is discretionary during outages: serve it only from PV left
+            # after household demand, a full battery, and geyser surplus heat.
+            if surplus > 0 and soc >= args.battery_kwh - 1e-9:
+                aircon_served = min(surplus, aircon_by_hour[h])
+                day_aircon_served += aircon_served
+                surplus -= aircon_served
 
             # 5. Anything left is curtailed. No grid import is allowed.
             day_curtailed += surplus
@@ -286,6 +274,8 @@ def simulate_outage(mod, pv, load_profile, projection, args,
         total_geyser_required += day_geyser_required
         total_geyser_heated += day_geyser_heated
         total_curtailed += day_curtailed
+        total_aircon_available += day_aircon_available
+        total_aircon_served += day_aircon_served
 
         daily_results.append({
             "date": str(day),
@@ -294,6 +284,8 @@ def simulate_outage(mod, pv, load_profile, projection, args,
             "projected_total_load_kwh": day_house + day_geyser_required,
             "geyser_required_kwh": day_geyser_required,
             "geyser_heated_kwh": day_geyser_heated,
+            "aircon_available_kwh": day_aircon_available,
+            "aircon_served_kwh": day_aircon_served,
             "battery_charge_kwh": day_charge,
             "battery_discharge_kwh": day_discharge,
             "unserved_house_kwh": day_unserved,
@@ -313,6 +305,8 @@ def simulate_outage(mod, pv, load_profile, projection, args,
         "projected_total_load_kwh": total_house_load + total_geyser_required,
         "geyser_required_kwh": total_geyser_required,
         "geyser_heated_kwh": total_geyser_heated,
+        "aircon_available_kwh": total_aircon_available,
+        "aircon_served_kwh": total_aircon_served,
         "battery_charge_kwh": total_battery_charge_input,
         "battery_discharge_kwh": total_battery_discharge,
         "unserved_house_kwh": total_unserved_house,
@@ -326,9 +320,10 @@ def simulate_outage(mod, pv, load_profile, projection, args,
 def main():
     args = parse_args()
 
-    root = Path.cwd()
-    db = Path(args.db).expanduser()
-    script = Path(args.script).expanduser()
+    root = Path(__file__).resolve().parent
+    config = pvgis_model.load_config()
+    solar_defaults = pvgis_model.load_solar_defaults(config)
+    db = Path(args.db).expanduser() if args.db else pvgis_model.load_db_path(config)
     out = Path(args.output_dir).expanduser()
     cache = (
         Path(args.pv_cache).expanduser()
@@ -339,16 +334,22 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
 
-    mod = load_model(script)
-    solar_defaults = mod.load_solar_defaults(mod.load_config())
     if args.inverter_kw is None:
         args.inverter_kw = solar_defaults["inverter_kw"]
     if args.geyser_max_kw is None:
         args.geyser_max_kw = solar_defaults["geyser_max_kw"]
 
-    pv = build_pv(mod, args.year, cache, args.no_download, solar_defaults)
-    load_profile = mod.load_complete_measured_day(db)
-    projection = mod.load_daily_projection(db)
+    pv, _, _ = pvgis_model.build_pv_profile(
+        args.year, solar_defaults, cache, args.no_download
+    )
+    load_profile = pvgis_model.load_complete_measured_day(db)
+    projection = pvgis_model.load_daily_projection(db)
+    args.aircon_profile = {}
+    aircon_csv = None
+    if args.include_aircon:
+        aircon_csv = (Path(args.aircon_csv).expanduser() if args.aircon_csv
+                      else root / "sandbaai_ac_hourly_profile_2025.csv")
+        args.aircon_profile = pvgis_model.load_aircon_profile(aircon_csv, args.year)
 
     print("=" * 72)
     print("Solar Step 6 — grid-outage resilience simulation")
@@ -366,6 +367,10 @@ def main():
     print("Load model:                 daily_load_projection")
     print(f"Measured hourly shape:      {load_profile['date']}")
     print("Outage geyser strategy:     excess PV only after battery is full")
+    if args.include_aircon:
+        print("Outage AC strategy:         surplus PV only after household, battery and geyser")
+    else:
+        print("Aircon load:                disabled by --no-aircon")
     if args.start_soc_mode == "full":
         print("Outage starting SOC:         100% (full battery)")
     else:
@@ -373,7 +378,7 @@ def main():
     print()
 
     normal_daily, normal_annual = simulate_normal_year(
-        mod, pv, load_profile, projection, args, args.year
+        pvgis_model, pv, load_profile, projection, args, args.year
     )
 
     all_results = {1: [], 2: [], 3: []}
@@ -381,7 +386,7 @@ def main():
     for duration in (1, 2, 3):
         for start_index in range(len(normal_daily) - duration + 1):
             result = simulate_outage(
-                mod, pv, load_profile, projection, args,
+                pv, load_profile, projection, args,
                 start_index, duration, normal_daily
             )
             all_results[duration].append(result)
@@ -408,7 +413,8 @@ def main():
         "start_soc_kwh", "end_soc_kwh", "min_soc_kwh",
         "pv_kwh", "house_load_kwh", "projected_total_load_kwh",
         "geyser_required_kwh",
-        "geyser_heated_kwh", "battery_charge_kwh",
+        "geyser_heated_kwh", "aircon_available_kwh", "aircon_served_kwh",
+        "battery_charge_kwh",
         "battery_discharge_kwh", "unserved_house_kwh",
         "curtailed_kwh", "reserve_reached", "reserve_reached_at",
     ]

@@ -13,7 +13,7 @@
       <div><div class="eyebrow">HOME ENERGY</div><h1>Solar dashboard</h1></div>
       <div class="status"><i id="statusDot"></i><span id="statusText">Connecting…</span></div>
     </header>
-    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button><button data-page="solarAnalysisPage">Solar Analysis</button><button data-page="pvgisPage">PVGIS Analysis</button><button data-page="outagePage">Outage Simulation</button></nav>
+    <nav class="page-nav" aria-label="Dashboard pages"><button class="active" data-page="dashboardPage">Power and usage</button><button data-page="summaryPage">Summary</button><button data-page="solarAnalysisPage">Solar Analysis</button><button data-page="pvgisPage">PVGIS Analysis</button><button data-page="outagePage">Outage Simulation</button><button data-page="batterySensitivityPage">Battery Sensitivity</button></nav>
 
     <div id="dashboardPage">
     <section class="panel live-panel">
@@ -130,8 +130,20 @@
         <div class="outage-results" id="outageResults"></div>
       </section>
     </section>
+    <section class="pvgis-page" id="batterySensitivityPage" hidden>
+      <div class="summary-intro"><div class="eyebrow">PLANNING SIMULATION · NOT LIVE EQUIPMENT TELEMETRY</div><h2>Battery Sensitivity</h2><p id="batterySensitivityUpdated">Annual PVGIS results across the configured battery sizes.</p></div>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">MODEL INPUTS</div><h2>Scenario baseline</h2><p>AC is included in normal grid-connected demand.</p></div></div>
+        <div class="pvgis-result-grid" id="batterySensitivityBase"></div>
+      </section>
+      <section class="panel analysis-panel">
+        <div class="section-head compact"><div><div class="eyebrow">BATTERY SIZE COMPARISON</div><h2>Annual and winter results</h2><p>Grid savings are measured against the smallest battery case; marginal savings divide by added usable capacity.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Battery · kWh</th><th>Annual grid · kWh</th><th>Saved vs baseline · kWh/year</th><th>Saved per added kWh</th><th>June grid · kWh</th><th>Worst 14 days · kWh</th><th>Minimum SOC · kWh</th><th>Curtailed PV · kWh</th></tr></thead><tbody id="batterySensitivityRows"></tbody></table></div>
+      </section>
+    </section>
     <footer>Read only · Data from the solar meter database <span id="error"></span></footer>
   </main>
   <script src="/app.js"></script>
+  <script src="/battery.js"></script>
 </body>
 </html>
