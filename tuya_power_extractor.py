@@ -16,7 +16,6 @@ import csv
 import os
 import sys
 import time
-from collections import defaultdict
 from datetime import datetime, time as datetime_time, timedelta
 from pathlib import Path
 from urllib.parse import quote
