@@ -4,10 +4,8 @@
 from pathlib import Path
 import subprocess
 import sys
-import os
-from urllib.parse import quote
 
-import requests
+from solar_notifications import configured_topic, post_ntfy
 
 
 ROOT = Path(__file__).resolve().parent
@@ -20,22 +18,11 @@ NTFY_ENV = Path.home() / ".config" / "solar-db-backup" / "ntfy.env"
 
 
 def notify_ntfy(message):
-    topic = os.environ.get("SOLAR_NTFY_TOPIC", "").strip()
-    if not topic:
-        try:
-            for line in NTFY_ENV.read_text().splitlines():
-                line = line.strip().removeprefix("export ")
-                if line.startswith("NTFY_TOPIC="):
-                    topic = line.split("=", 1)[1].strip().strip("\"'")
-                    break
-        except OSError:
-            pass
+    topic = configured_topic(NTFY_ENV)
     if not topic:
         print("ntfy failure alert not sent: NTFY_TOPIC is not configured.", file=sys.stderr)
         return
-    url = topic if topic.startswith(("https://", "http://")) else f"https://ntfy.sh/{quote(topic, safe='')}"
-    response = requests.post(url, data=message.encode(), headers={"Title": "Solar report failed", "Priority": "4"}, timeout=10)
-    response.raise_for_status()
+    post_ntfy("Solar report failed", message, topic=topic)
 
 
 def main():

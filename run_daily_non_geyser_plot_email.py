@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from run_solar_report_email import notify_failure
+from solar_notifications import notify_failure
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPORT_DIR = SCRIPT_DIR / "solar report"

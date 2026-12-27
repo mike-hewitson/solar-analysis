@@ -4,18 +4,15 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-import requests
-
 from solar_db import connect_database, database_backend, sql_placeholder
+from solar_notifications import configured_topic, post_ntfy
 
 ROOT = Path(__file__).resolve().parent
 TZ = ZoneInfo("Africa/Johannesburg")
@@ -25,14 +22,7 @@ RECIPIENTS = ("mike@hewitson.co.za", "hewitson.is.me@gmail.com")
 
 
 def get_ntfy_topic():
-    try:
-        for line in NTFY_ENV.read_text().splitlines():
-            line = line.strip().removeprefix("export ")
-            if line.startswith("NTFY_TOPIC="):
-                return line.split("=", 1)[1].strip().strip("\"'")
-    except OSError:
-        pass
-    return os.environ.get("SOLAR_NTFY_TOPIC", "").strip()
+    return configured_topic(NTFY_ENV, prefer_file=True)
 
 
 def alerts_now():
@@ -98,18 +88,14 @@ def deliver(title, body):
     topic = get_ntfy_topic()
     if not topic:
         raise RuntimeError("Email sent, but NTFY_TOPIC is not configured.")
-    url = topic if topic.startswith(("https://", "http://")) else f"https://ntfy.sh/{quote(topic, safe='')}"
-    response = requests.post(url, data=body.encode(), headers={"Title": title, "Priority": "4", "Tags": "warning"}, timeout=10)
-    response.raise_for_status()
+    post_ntfy(title, body, topic=topic, priority="4", tags="warning")
 
 
 def deliver_ntfy(title, body):
     topic = get_ntfy_topic()
     if not topic:
         raise RuntimeError("NTFY_TOPIC is not configured.")
-    url = topic if topic.startswith(("https://", "http://")) else f"https://ntfy.sh/{quote(topic, safe='')}"
-    response = requests.post(url, data=body.encode(), headers={"Title": title, "Priority": "4", "Tags": "warning"}, timeout=10)
-    response.raise_for_status()
+    post_ntfy(title, body, topic=topic, priority="4", tags="warning")
 
 
 def new_summary_gaps(last_scan):
