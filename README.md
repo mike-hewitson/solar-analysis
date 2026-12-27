@@ -527,6 +527,18 @@ run Ruff plus the test suite:
 ./.venv/bin/python -m unittest discover -s tests -v
 ```
 
+To run Ruff automatically before every commit, enable the repository hook once:
+
+```bash
+./install_git_hooks.sh
+```
+
+The pre-commit hook runs `ruff check .` and rejects the commit if Ruff reports
+issues. It uses the project virtual environment when available, then falls back
+to `ruff` on `PATH`. Install `requirements-dev.txt` first if neither is
+available. To remove the hook setting, run `git config --local --unset
+core.hooksPath`.
+
 The extractor, backup, health check, analysis and report jobs each send a
 `/start` ping before running, a success ping after a successful run, and `/fail`
 if systemd reports an unsuccessful run. This allows Healthchecks.io to measure

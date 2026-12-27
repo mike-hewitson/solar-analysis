@@ -16,6 +16,7 @@ fi
 
 LOCAL_DIR="$(cd "$(dirname "$0")" && pwd)"
 REMOTE_DIR="/home/piholeadmin/solar-health-check"
+REMOTE_EXTRACTOR_DIR="/home/piholeadmin/solar-tuya-extractor"
 FILES=(
   "$LOCAL_DIR"/*.py
   "$LOCAL_DIR"/*.sh
@@ -39,5 +40,10 @@ ssh "$SERVER" "cd '$REMOTE_DIR' && if [ ! -f config.ini ]; then cp config.exampl
 if [[ "$MODE" == "--enable" ]]; then
   ssh -t "$SERVER" "cd '$REMOTE_DIR' && if grep -q 'CHANGE_ME' config.ini; then echo 'Fill in config.ini before enabling the Solar jobs.' >&2; exit 1; fi && sudo bash '$REMOTE_DIR/install_systemd_units.sh' '$REMOTE_DIR/systemd' && sudo systemctl daemon-reload && sudo systemctl enable solar-web.service && sudo systemctl restart solar-web.service && sudo systemctl enable --now solar-tuya-extractor.timer solar-db-backup.timer solar-health-check.timer solar-analysis.timer solar-report.timer solar-stacked-plot.timer solar-alert-check.timer solar-usage-projection.timer && systemctl list-timers --all --no-pager | grep -E 'solar-(tuya-extractor|db-backup|health-check|analysis|report|stacked-plot|alert-check|usage-projection)'"
 else
+  if ssh "$SERVER" "test -d '$REMOTE_EXTRACTOR_DIR'"; then
+    ssh "$SERVER" "cd '$REMOTE_EXTRACTOR_DIR' && stamp=\$(date -u +%Y%m%dT%H%M%SZ) && mkdir -p backups/\$stamp && for f in tuya_power_extractor.py solar_notifications.py; do if [ -f \"\$f\" ]; then cp -p \"\$f\" \"backups/\$stamp/\"; fi; done"
+    scp "$LOCAL_DIR/tuya_power_extractor.py" "$LOCAL_DIR/solar_notifications.py" "$SERVER:$REMOTE_EXTRACTOR_DIR/"
+    ssh "$SERVER" "cd '$REMOTE_EXTRACTOR_DIR' && .venv/bin/python -m py_compile tuya_power_extractor.py solar_notifications.py"
+  fi
   echo "Code deployed; systemd was left unchanged. Provision config.ini, database, email and private environment files, then rerun with --enable."
 fi

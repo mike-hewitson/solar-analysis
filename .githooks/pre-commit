@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+if [ -x "$repo_root/.venv/bin/ruff" ]; then
+    ruff="$repo_root/.venv/bin/ruff"
+elif command -v ruff >/dev/null 2>&1; then
+    ruff=$(command -v ruff)
+else
+    echo "Ruff is not installed. Install the development requirements first:" >&2
+    echo "  ./.venv/bin/python -m pip install -r requirements-dev.txt" >&2
+    exit 1
+fi
+
+echo "Running Ruff before commit..."
+"$ruff" check .
