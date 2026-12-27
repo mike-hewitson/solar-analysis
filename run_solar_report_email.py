@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Run the solar report silently and alert via ntfy if it fails."""
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from solar_notifications import configured_topic, post_ntfy
-
 
 ROOT = Path(__file__).resolve().parent
 REPORT_FILES = (
@@ -28,7 +27,7 @@ def notify_ntfy(message):
 def main():
     run = subprocess.run(
         [str(ROOT / ".venv" / "bin" / "python"), str(ROOT / "solar_report.py")],
-        cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=ROOT, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     print(run.stdout, end="")
     if run.returncode:

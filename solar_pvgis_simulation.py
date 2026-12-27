@@ -27,19 +27,17 @@ import calendar
 import configparser
 import csv
 import json
-import math
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import requests
 import matplotlib.pyplot as plt
+import requests
 from matplotlib.patches import FancyBboxPatch, PathPatch
 from matplotlib.path import Path as MplPath
 
 from solar_db import connect_database
-
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PVGIS_URL = "https://re.jrc.ec.europa.eu/api/v5_3/seriescalc"
@@ -184,7 +182,7 @@ def fetch_pvgis(peakpower, aspect, year, cache_dir, no_download=False):
     if not r.ok:
         try:
             msg = r.json().get("message", r.text)
-        except Exception:
+        except ValueError:
             msg = r.text
         raise RuntimeError(f"PVGIS request failed ({r.status_code}): {msg}")
     data = r.json()
@@ -250,7 +248,7 @@ def load_complete_measured_day(db_path):
     if not candidates:
         raise RuntimeError("No complete measured day was found in meter_readings.")
 
-    date_str, rs = sorted(candidates, key=lambda x: x[0])[-1]
+    date_str, rs = max(candidates, key=lambda x: x[0])
     threshold = 20.0
 
     # Build hourly energy by splitting each valid trapezoidal interval at hour boundaries.
@@ -441,8 +439,8 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
     reserve_kwh = args.battery_kwh * args.reserve
     min_geyser_soc_kwh = args.battery_kwh * args.geyser_min_soc
     shed_threshold = args.geyser_load_shed_kw
-    restart_threshold = (args.geyser_restart_kw if args.geyser_restart_kw is not None
-                         else shed_threshold)
+    _restart_threshold = (args.geyser_restart_kw if args.geyser_restart_kw is not None
+                          else shed_threshold)
 
     daily = []
     annual = defaultdict(float)
@@ -538,11 +536,12 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
             non_h = non_geyser.get(h, 0.0)
             geyser_h = actual_geyser[h]
 
-            if shed_threshold is not None and geyser_h > 0:
-                if start_soc < min_geyser_soc_kwh and p <= non_h + geyser_h + 1e-9:
-                    actual_geyser[h] = 0.0
-                    soc_shed += geyser_h
-                    geyser_h = 0.0
+            if (shed_threshold is not None and geyser_h > 0
+                    and start_soc < min_geyser_soc_kwh
+                    and p <= non_h + geyser_h + 1e-9):
+                actual_geyser[h] = 0.0
+                soc_shed += geyser_h
+                geyser_h = 0.0
 
             aircon_h = aircon[h]
             load = non_h + geyser_h + aircon_h
@@ -990,8 +989,8 @@ def main():
     pv_by_local_hour, east_source, west_source = build_pv_profile(
         args.year, solar_defaults, cache, args.no_download
     )
-    east_path, east_cached = east_source
-    west_path, west_cached = west_source
+    east_path, _east_cached = east_source
+    west_path, _west_cached = west_source
 
     load_profile = load_complete_measured_day(db)
     daily_projection = load_daily_projection(db)

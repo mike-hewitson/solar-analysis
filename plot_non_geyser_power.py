@@ -19,9 +19,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import matplotlib.pyplot as plt
-from solar_db import connect_database, database_label, sql_placeholder
-from solar_chart_colors import GEYSER, NON_GEYSER, TOTAL
 
+from solar_chart_colors import GEYSER, NON_GEYSER, TOTAL
+from solar_db import connect_database, database_label, sql_placeholder
 
 TZ = ZoneInfo("Africa/Johannesburg")
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -81,7 +81,7 @@ def resolve_day(day_text):
 def load_readings(db_path, selected_day):
     try:
         connection = connect_database(db_path, readonly=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - convert any database backend error to a CLI message.
         raise SystemExit(f"ERROR: Could not open database read-only: {exc}")
 
     try:
@@ -102,7 +102,9 @@ def parse_timestamp(value):
         return None
     text = str(value).strip()
     try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        dt = datetime.fromisoformat(text)
     except ValueError:
         # Accommodate timestamps stored without an explicit timezone.
         try:
@@ -293,5 +295,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - keep the standalone CLI error boundary.
         sys.exit(f"ERROR: Database problem: {exc}")

@@ -17,12 +17,12 @@ The PV curve remains a transparent synthetic east/west clear-sky test curve;
 it is not a site-specific Hermanus/PVGIS production model.
 """
 
-from pathlib import Path
 import argparse
 import configparser
 import csv
 import math
 from datetime import datetime
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch, PathPatch
@@ -267,7 +267,7 @@ def simulate_day(intervals, east_kwp, west_kwp, inverter_kw,
     measured_non_kwh = sum(trap_energy_kwh(x["non0_w"], x["non1_w"], x["dt_h"]) for x in intervals)
 
     if geyser_mode == "solar-shift":
-        geyser_schedule, schedule_target = build_solar_shift_geyser_schedule(
+        geyser_schedule, _schedule_target = build_solar_shift_geyser_schedule(
             intervals, east_kwp, west_kwp, daily_yield,
             geyser_start, geyser_end, geyser_max_kw
         )
@@ -276,7 +276,6 @@ def simulate_day(intervals, east_kwp, west_kwp, inverter_kw,
             ((x["geyser0_w"] + x["geyser1_w"]) / 2.0) / 1000.0
             for x in intervals
         ]
-        schedule_target = measured_geyser_kwh
 
     scheduled_geyser_kwh = sum(geyser_schedule[i] * x["dt_h"] for i, x in enumerate(intervals))
     expected_shifted_load_kwh = measured_non_kwh + scheduled_geyser_kwh
@@ -426,7 +425,6 @@ def make_sankey_chart(out_dir, summary, inverter_kw, battery_kwh, reserve_pct,
     pv_kwh = total("pv_kwh")
     household_kwh = total("measured_non_geyser_kwh")
     geyser_kwh = total("scheduled_geyser_kwh")
-    load_kwh = household_kwh + geyser_kwh
     pv_to_household = total("direct_pv_kwh") - total("pv_to_geyser_kwh")
     pv_to_geyser = total("pv_to_geyser_kwh")
     battery_charge = total("battery_charge_kwh")
@@ -507,7 +505,6 @@ def make_sankey_chart(out_dir, summary, inverter_kw, battery_kwh, reserve_pct,
     household_color = "#7B55A8"
     geyser_color = "#3D8D72"
     curtail_color = "#7D8797"
-    loss_color = "#9299A5"
 
     # Energy scale: node heights and ribbons use the same conversion.
     largest = max(pv_kwh, grid_import, battery_discharge, battery_charge,
@@ -515,7 +512,6 @@ def make_sankey_chart(out_dir, summary, inverter_kw, battery_kwh, reserve_pct,
     # Main flow area is deliberately generous vertically so the ribbons can
     # cross smoothly without making the diagram excessively tall.
     flow_scale = 31.0 / largest
-    ribbon_scale = flow_scale
     node_width = 27.0
     left_x = 6.0
     right_x = 127.0

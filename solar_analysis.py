@@ -21,8 +21,8 @@ import argparse
 import configparser
 from pathlib import Path
 
+from solar_db import connect_database as open_database
 from solar_db import (
-    connect_database as open_database,
     database_backend,
     database_label,
 )
@@ -61,7 +61,7 @@ def connect(db_path):
 
 
 def format_gap(seconds):
-    total_seconds = int(round(float(seconds)))
+    total_seconds = round(float(seconds))
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"

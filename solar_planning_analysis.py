@@ -12,11 +12,11 @@ Usage:
     python3 solar_planning_analysis.py
 """
 
-from pathlib import Path
 import configparser
 import csv
-from solar_db import connect_database
+from pathlib import Path
 
+from solar_db import connect_database
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 

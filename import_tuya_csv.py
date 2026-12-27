@@ -89,7 +89,7 @@ def main():
                     else:
                         rows_inserted += 1
 
-                except Exception:
+                except (AttributeError, KeyError, TypeError, ValueError):
                     rows_rejected += 1
 
         completed = datetime.now().isoformat(timespec="seconds")

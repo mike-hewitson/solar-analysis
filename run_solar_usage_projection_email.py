@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Run monthly projection, PVGIS, outage and battery sensitivity simulations."""
 
+import subprocess
+import sys
 from datetime import datetime
 from email.message import EmailMessage
 from html import escape
 from pathlib import Path
-import subprocess
-import sys
-
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 RECIPIENT = "mike@hewitson.co.za"
@@ -54,6 +53,7 @@ def main() -> int:
         run = subprocess.run(
             command,
             cwd=SCRIPT_DIR,
+            check=False,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -104,8 +104,8 @@ def main() -> int:
     sent = subprocess.run(
         ["/usr/bin/msmtp", "-a", "gmail", "-t"],
         input=message.as_bytes(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
+        check=False,
     )
     if sent.returncode:
         sys.stderr.write(sent.stderr.decode(errors="replace"))

@@ -121,7 +121,7 @@ def simulate_normal_year(mod, pv, load_profile, projection, args, year):
     ns.geyser_pv_surplus_only = False
     ns.aircon_profile = args.aircon_profile
 
-    daily, annual, monthly, min_soc, max_soc = mod.simulate_year(
+    daily, annual, _monthly, _min_soc, _max_soc = mod.simulate_year(
         pv, load_profile, projection, ns, year
     )
     return daily, annual

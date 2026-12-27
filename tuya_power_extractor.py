@@ -16,14 +16,16 @@ import csv
 import os
 import sys
 import time
-from datetime import datetime, time as datetime_time, timedelta
+from datetime import datetime, timedelta
+from datetime import time as datetime_time
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
+
+from solar_db import connect_database as open_database
 from solar_db import (
-    connect_database as open_database,
     database_label,
     sql_placeholder,
 )
@@ -640,7 +642,7 @@ def main():
             print(f"CSV:              {output_csv}")
         print("========================================")
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - persist and report any extraction failure.
         if connection is not None:
             connection.rollback()
         completed_at = datetime.now(TZ).isoformat()
@@ -651,7 +653,7 @@ def main():
                     0, 0, 0, 0, "failed", str(exc),
                 )
                 connection.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001 - do not mask the original extraction error.
                 connection.rollback()
         print(f"\nERROR: {exc}", file=sys.stderr)
         notify_failure(exc, source_name, config)

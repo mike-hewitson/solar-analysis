@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate yesterday's non-geyser chart and email it as an attachment."""
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import subprocess
-import sys
-import time
 
 from solar_notifications import notify_failure
 
@@ -45,6 +45,7 @@ def main() -> int:
             "--date", run_day.isoformat(),
         ],
         cwd=SCRIPT_DIR,
+        check=False,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -89,8 +90,8 @@ def main() -> int:
     sent = subprocess.run(
         ["/usr/bin/msmtp", "-a", "gmail", "-t"],
         input=message.as_bytes(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
+        check=False,
     )
     if sent.returncode:
         detail = sent.stderr.decode(errors="replace") or "msmtp returned a failure status."
@@ -110,8 +111,8 @@ def main() -> int:
     if ping_url:
         ping = subprocess.run(
             ["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "10", ping_url],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
+            check=False,
             text=True,
         )
         if ping.returncode:

@@ -9,7 +9,6 @@ from urllib.parse import quote
 
 import requests
 
-
 DEFAULT_TOPIC_FILE = Path.home() / ".config" / "solar-db-backup" / "ntfy.env"
 
 

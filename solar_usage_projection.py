@@ -18,15 +18,14 @@ The database path is read from config.ini, using the same [database]
 section as the other solar scripts.
 """
 
-from pathlib import Path
 import calendar
 import configparser
 import csv
 import statistics
 from datetime import date, datetime
+from pathlib import Path
 
 from solar_db import connect_database, database_label, sql_placeholder
-
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 

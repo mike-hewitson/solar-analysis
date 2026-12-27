@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 from solar_analysis import load_config
@@ -33,7 +34,7 @@ def cleaned_power(value, threshold_w):
 def collect_sessions(rows, threshold_w):
     """Integrate valid geyser intervals and group nearby active intervals."""
     sessions = []
-    for previous, current in zip(rows, rows[1:]):
+    for previous, current in pairwise(rows):
         t0 = datetime.fromisoformat(str(previous["timestamp_sast"]))
         t1 = datetime.fromisoformat(str(current["timestamp_sast"]))
         elapsed = (t1 - t0).total_seconds()

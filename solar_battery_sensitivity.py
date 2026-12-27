@@ -17,8 +17,8 @@ import argparse
 import csv
 from pathlib import Path
 
-from solar_db import database_label
 import solar_pvgis_simulation as pvgis
+from solar_db import database_label
 
 
 def args():

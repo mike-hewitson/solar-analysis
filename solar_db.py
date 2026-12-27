@@ -7,7 +7,6 @@ import os
 import sqlite3
 from pathlib import Path
 
-
 SCRIPT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = SCRIPT_DIR / "config.ini"
 

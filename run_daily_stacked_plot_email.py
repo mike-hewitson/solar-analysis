@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Generate yesterday's stacked load chart silently; alert through ntfy on failure."""
 
+import subprocess
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import subprocess
-import time
 
 from run_solar_report_email import notify_ntfy
 
@@ -21,7 +21,7 @@ def main():
     run = subprocess.run(
         [str(ROOT / ".venv" / "bin" / "python"), str(ROOT / "plot_non_geyser_power.py"),
          "--chart", "both", "--date", run_day.isoformat()],
-        cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=ROOT, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     print(run.stdout, end="")
     if run.returncode or not image.is_file() or image.stat().st_mtime < started:

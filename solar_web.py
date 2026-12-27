@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
+import configparser
+import csv
 import json
 import math
 import os
-import csv
-import configparser
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 from solar_db import connect_database, database_backend, sql_placeholder
-
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "solar_web"
@@ -46,7 +45,10 @@ def live_data():
     end_minute = math.floor(now.timestamp() / 60)
     minute_totals = {}
     for row in rows:
-        stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        stamp_text = str(row[0])
+        if stamp_text.endswith("Z"):
+            stamp_text = f"{stamp_text[:-1]}+00:00"
+        stamp = datetime.fromisoformat(stamp_text)
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=TZ)
         geyser = max(0.0, as_float(row[2]))
@@ -96,7 +98,10 @@ def day_power_data(day_text=None):
     first_minute = math.floor(start.timestamp() / 60)
     minute_totals = {}
     for row in rows:
-        stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        stamp_text = str(row[0])
+        if stamp_text.endswith("Z"):
+            stamp_text = f"{stamp_text[:-1]}+00:00"
+        stamp = datetime.fromisoformat(stamp_text)
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=TZ)
         geyser = max(0.0, as_float(row[2]))
@@ -455,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(WEB / name, mime)
             else:
                 self.send_error(404)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - keep request threads alive and return JSON errors.
             self.send_json({"error": str(exc)}, 500)
 
     def send_json(self, data, status=200):

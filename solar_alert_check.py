@@ -32,7 +32,10 @@ def alerts_now():
     try:
         latest = con.execute("SELECT MAX(timestamp_sast) FROM meter_readings").fetchone()[0]
         if latest:
-            stamp = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+            latest_text = str(latest)
+            if latest_text.endswith("Z"):
+                latest_text = f"{latest_text[:-1]}+00:00"
+            stamp = datetime.fromisoformat(latest_text)
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=TZ)
             age = now - stamp
@@ -81,7 +84,7 @@ def deliver(title, body):
     email["Cc"] = RECIPIENTS[1]
     email["Subject"] = title
     email.set_content(body)
-    sent = subprocess.run(["/usr/bin/msmtp", "-a", "gmail", "-t"], input=email.as_bytes(), capture_output=True)
+    sent = subprocess.run(["/usr/bin/msmtp", "-a", "gmail", "-t"], input=email.as_bytes(), capture_output=True, check=False)
     if sent.returncode:
         raise RuntimeError(f"Email alert failed: {sent.stderr.decode(errors='replace').strip()}")
 

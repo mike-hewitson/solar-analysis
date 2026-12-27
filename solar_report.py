@@ -17,22 +17,18 @@ The database path is read from config.ini, using the same [database]
 section as the extractor and analysis scripts.
 """
 
-from pathlib import Path
-import configparser
-import csv
 import calendar
+import csv
 import json
-import statistics
-import sys
 from collections import defaultdict
 from datetime import date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
-
-from solar_db import connect_database
-from solar_chart_colors import GEYSER, NON_GEYSER
 
 import matplotlib.pyplot as plt
 
+from solar_chart_colors import GEYSER, NON_GEYSER
+from solar_db import connect_database
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 MONTHLY_REPORT_START = date(2026, 10, 1)
@@ -429,7 +425,6 @@ def make_daily_chart(out_dir, daily, as_of_date=None):
 
 def make_hourly_energy_chart(out_dir, hourly):
     hours = [r[0] for r in hourly]
-    total = [r[5] or 0 for r in hourly]
     geyser = [r[6] or 0 for r in hourly]
     non_geyser = [r[7] or 0 for r in hourly]
 

@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 import tuya_power_extractor as extractor
 
-
 TZ = ZoneInfo("Africa/Johannesburg")
 
 

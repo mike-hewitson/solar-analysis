@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 
 import requests
 
-import solar_notifications
 import run_daily_non_geyser_plot_email
+import solar_notifications
 
 
 class SolarNotificationTests(unittest.TestCase):
@@ -46,9 +46,11 @@ class SolarNotificationTests(unittest.TestCase):
 
     @patch("solar_notifications.requests.post", side_effect=requests.RequestException("offline"))
     def test_failure_notification_is_best_effort(self, _post):
-        with patch.dict("os.environ", {"SOLAR_NTFY_TOPIC": "solar-topic"}):
-            with redirect_stderr(StringIO()):
-                self.assertFalse(solar_notifications.notify_failure("Job failed", "details"))
+        with (
+            patch.dict("os.environ", {"SOLAR_NTFY_TOPIC": "solar-topic"}),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertFalse(solar_notifications.notify_failure("Job failed", "details"))
 
 
 if __name__ == "__main__":
