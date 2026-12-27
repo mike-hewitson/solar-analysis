@@ -413,7 +413,12 @@ fails or rejects rows, or completed-day total or geyser use is at least twice
 its recent baseline (with a minimum absolute-use threshold). Each alert is sent
 once until that condition clears; state is kept in
 `~/.local/state/solar-alerts.json`. Report generation
-failures and missing charts continue to send ntfy alerts. The ntfy topic is read from the mini's
+failures and missing charts continue to send ntfy alerts. The checker also sends
+ntfy alerts for new timestamp gaps over five minutes that appear in the
+Summary's top 15 gap list, and for new entries in the Solar Analysis top-three
+rolling-load tables. Existing gaps and peaks are recorded as a baseline on the
+first checker run, so they do not trigger a burst of notifications. The ntfy
+topic is read from the mini's
 private `~/.config/solar-db-backup/ntfy.env`; the topic value is not stored in
 this README. Report output and CSV/PNG files are kept under
 `~/solar-health-check/solar report/`.

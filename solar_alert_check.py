@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from solar_db import connect_database, sql_placeholder
+from solar_db import connect_database, database_backend, sql_placeholder
 
 ROOT = Path(__file__).resolve().parent
 TZ = ZoneInfo("Africa/Johannesburg")
@@ -102,19 +102,115 @@ def deliver(title, body):
     response.raise_for_status()
 
 
+def deliver_ntfy(title, body):
+    topic = get_ntfy_topic()
+    if not topic:
+        raise RuntimeError("NTFY_TOPIC is not configured.")
+    url = topic if topic.startswith(("https://", "http://")) else f"https://ntfy.sh/{quote(topic, safe='')}"
+    response = requests.post(url, data=body.encode(), headers={"Title": title, "Priority": "4", "Tags": "warning"}, timeout=10)
+    response.raise_for_status()
+
+
+def new_summary_gaps(last_scan):
+    """Find newly created >5-minute gaps that appear in Summary's top 15."""
+    con = connect_database(readonly=True)
+    try:
+        latest = con.execute("SELECT MAX(timestamp_sast) FROM meter_readings").fetchone()[0]
+        if not latest or not last_scan:
+            return [], str(latest) if latest else last_scan
+        if database_backend() in {"postgres", "postgresql"}:
+            gap_seconds = "EXTRACT(EPOCH FROM (timestamp_sast::timestamp - previous::timestamp))"
+            rounded_gap = f"ROUND(({gap_seconds})::numeric, 3)"
+        else:
+            gap_seconds = "(julianday(timestamp_sast) - julianday(previous)) * 86400"
+            rounded_gap = f"ROUND(({gap_seconds}), 3)"
+        rows = con.execute(f"""
+            WITH ordered AS (
+                SELECT timestamp_sast,
+                       LAG(timestamp_sast) OVER (ORDER BY timestamp_sast) AS previous
+                FROM meter_readings
+            )
+            SELECT previous, timestamp_sast, {rounded_gap} AS gap_seconds
+            FROM ordered
+            WHERE previous IS NOT NULL AND {gap_seconds} > 300
+            ORDER BY gap_seconds DESC
+            LIMIT 15
+        """).fetchall()
+        fresh = [
+            {"previous": str(row[0]), "current": str(row[1]), "seconds": float(row[2])}
+            for row in rows if str(row[1]) > str(last_scan)
+        ]
+        return fresh, str(latest)
+    finally:
+        con.close()
+
+
+def current_top_three():
+    """Load the current entries represented by the Solar Analysis top-three tables."""
+    path = ROOT / "solar report" / "solar dashboard analysis.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None, []
+    snapshot = {}
+    entries = []
+    for minutes, events in (data.get("rolling_averages") or {}).items():
+        snapshot[str(minutes)] = []
+        for event in events[:3]:
+            identity = f"{event.get('start', '')}|{event.get('end', '')}"
+            snapshot[str(minutes)].append(identity)
+            entries.append((str(minutes), identity, event))
+    return snapshot, entries
+
+
 def main():
-    current = alerts_now()
     try:
         previous = json.loads(STATE.read_text())
     except (OSError, json.JSONDecodeError):
         previous = {}
+    current = alerts_now()
     active = previous.get("active", {})
     new = {key: value for key, value in current.items() if key not in active}
     for key, detail in new.items():
         deliver(f"Solar alert: {key.replace('_', ' ')}", f"{detail}\n\nDetected {datetime.now(TZ).isoformat()}.")
         print(f"Alert sent: {key}")
+
+    gaps, latest_gap_scan = new_summary_gaps(previous.get("last_gap_scan"))
+    if gaps:
+        details = "\n".join(
+            f"{gap['seconds'] / 60:.1f} minutes: {gap['previous']} → {gap['current']} SAST"
+            for gap in gaps
+        )
+        deliver_ntfy("New solar meter timestamp gap", details)
+        print(f"ntfy alert sent for {len(gaps)} new timestamp gap(s).")
+
+    top_three, entries = current_top_three()
+    new_peaks = []
+    if top_three is not None and "analysis_top3" in previous:
+        prior_top_three = previous["analysis_top3"]
+        for minutes, identity, event in entries:
+            if identity not in prior_top_three.get(minutes, []):
+                new_peaks.append((minutes, event))
+    if new_peaks:
+        details = "\n".join(
+            f"{minutes}-minute average: {event.get('total_kw', 0):.3f} kW "
+            f"({event.get('start')} to {event.get('end')} SAST)"
+            for minutes, event in new_peaks
+        )
+        deliver_ntfy("New solar top-three average load", details)
+        print(f"ntfy alert sent for {len(new_peaks)} new top-three load entr(y/ies).")
+
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"active": current, "checked_at": datetime.now(TZ).isoformat()}, indent=2) + "\n")
+    state = {
+        "active": current,
+        "checked_at": datetime.now(TZ).isoformat(),
+        "last_gap_scan": latest_gap_scan,
+    }
+    if top_three is not None:
+        state["analysis_top3"] = top_three
+    elif "analysis_top3" in previous:
+        state["analysis_top3"] = previous["analysis_top3"]
+    STATE.write_text(json.dumps(state, indent=2) + "\n")
 
 
 if __name__ == "__main__":
