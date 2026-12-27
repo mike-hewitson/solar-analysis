@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
@@ -164,6 +165,18 @@ def current_top_three():
 
 
 def main():
+    if sys.argv[1:] == ["--test-new-alerts"]:
+        deliver_ntfy(
+            "TEST: New solar timestamp gap",
+            "This test message simulates a new meter timestamp gap greater than five minutes. No meter data or alert state was changed.",
+        )
+        deliver_ntfy(
+            "TEST: New solar top-three average load",
+            "This test message simulates a new entry in the Solar Analysis top-three average-load tables. No analysis data or alert state was changed.",
+        )
+        print("Both ntfy test alerts sent.")
+        return
+
     try:
         previous = json.loads(STATE.read_text())
     except (OSError, json.JSONDecodeError):
