@@ -117,7 +117,6 @@ def simulate_normal_year(mod, pv, load_profile, projection, args, year):
     # defaults for the geyser controls.
     ns.geyser_min_soc = 0.20
     ns.geyser_load_shed_kw = None
-    ns.geyser_restart_kw = None
     ns.geyser_pv_surplus_only = False
     ns.aircon_profile = args.aircon_profile
 

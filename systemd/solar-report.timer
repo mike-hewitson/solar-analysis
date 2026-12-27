@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Solar report generation daily
+
+[Timer]
+OnCalendar=*-*-* 05:10:00 Africa/Johannesburg
+Persistent=true
+Unit=solar-report.service
+
+[Install]
+WantedBy=timers.target

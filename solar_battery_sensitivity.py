@@ -49,7 +49,6 @@ def run_case(year, battery, root, solar_defaults, db_path, pv_cache,
         geyser_max_kw=solar_defaults["geyser_max_kw"],
         geyser_min_soc=0.20,
         geyser_load_shed_kw=None,
-        geyser_restart_kw=None,
         geyser_pv_surplus_only=False,
         aircon_profile=aircon_profile,
     )

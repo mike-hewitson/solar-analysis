@@ -125,8 +125,6 @@ def parse_args(solar_defaults):
     )
     p.add_argument("--geyser-load-shed-kw", type=float, default=None,
                    help="Shed/defer geyser whenever total inverter load would exceed this kW")
-    p.add_argument("--geyser-restart-kw", type=float, default=None,
-                   help="Restart threshold for hysteresis; defaults to load-shed threshold")
     p.add_argument("--geyser-min-soc", type=float, default=0.20,
                    help="Minimum battery SOC fraction at which geyser may run from battery")
     p.add_argument("--geyser-pv-surplus-only", action="store_true",
@@ -439,8 +437,6 @@ def simulate_year(pv_by_local_hour, load_profile, daily_projection, args, year):
     reserve_kwh = args.battery_kwh * args.reserve
     min_geyser_soc_kwh = args.battery_kwh * args.geyser_min_soc
     shed_threshold = args.geyser_load_shed_kw
-    _restart_threshold = (args.geyser_restart_kw if args.geyser_restart_kw is not None
-                          else shed_threshold)
 
     daily = []
     annual = defaultdict(float)

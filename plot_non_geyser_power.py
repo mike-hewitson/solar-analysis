@@ -132,11 +132,11 @@ def main():
     rows = load_readings(args.db.expanduser(), selected_day)
 
     data = []
-    for timestamp, total_w, geyser_w in rows:
+    for timestamp, raw_total_w, raw_geyser_w in rows:
         dt = parse_timestamp(timestamp)
         try:
-            total_w = float(total_w)
-            geyser_w = float(geyser_w)
+            total_w = float(raw_total_w)
+            geyser_w = float(raw_geyser_w)
         except (TypeError, ValueError):
             continue
         if dt is None:

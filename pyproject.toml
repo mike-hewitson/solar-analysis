@@ -1,0 +1,7 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "EXE", "I", "BLE", "PLW", "UP", "FURB", "SIM", "RUF"]
+allowed-confusables = ["–", "−", "×"]

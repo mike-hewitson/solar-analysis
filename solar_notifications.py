@@ -19,8 +19,8 @@ def topic_from_file(path: Path | None = None) -> str:
         lines = env_path.read_text().splitlines()
     except OSError:
         return ""
-    for line in lines:
-        line = line.strip().removeprefix("export ")
+    for raw_line in lines:
+        line = raw_line.strip().removeprefix("export ")
         if not line or line.startswith("#"):
             continue
         key, separator, value = line.partition("=")

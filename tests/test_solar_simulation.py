@@ -2,7 +2,9 @@ import csv
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from datetime import date, datetime
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +27,20 @@ class SolarSimulationTests(unittest.TestCase):
             self.assertTrue(pvgis.parse_args(defaults).include_aircon)
         with patch.object(sys, "argv", ["solar_pvgis_simulation.py", "--no-aircon"]):
             self.assertFalse(pvgis.parse_args(defaults).include_aircon)
+
+    def test_unused_geyser_restart_option_is_removed(self):
+        defaults = {
+            "battery_kwh": 15.0,
+            "reserve_frac": 0.2,
+            "inverter_kw": 10.0,
+            "geyser_max_kw": 2.0,
+        }
+        with patch.object(
+            sys,
+            "argv",
+            ["solar_pvgis_simulation.py", "--geyser-restart-kw", "1.5"],
+        ), self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            pvgis.parse_args(defaults)
 
     def test_pv_profile_combines_east_and_west_local_hour_data(self):
         stamp = datetime(2023, 1, 1, 10, tzinfo=ZoneInfo("Africa/Johannesburg"))

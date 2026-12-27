@@ -1,0 +1,12 @@
+[Unit]
+Description=Create a PostgreSQL backup of the Solar meter database
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=piholeadmin
+Group=piholeadmin
+WorkingDirectory=/home/piholeadmin/solar-health-check
+EnvironmentFile=-/home/piholeadmin/.config/solar/solar.env
+ExecStart=/home/piholeadmin/solar-health-check/.venv/bin/python /home/piholeadmin/solar-health-check/run_postgres_backup.py

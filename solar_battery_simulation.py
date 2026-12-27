@@ -293,7 +293,9 @@ def simulate_day(intervals, east_kwp, west_kwp, inverter_kw,
         "grid_to_household_kwh": 0.0, "grid_to_geyser_kwh": 0.0,
         "grid_import_kwh": 0.0, "pv_curtailed_kwh": 0.0,
         "max_load_kw": 0.0, "max_grid_kw": 0.0,
-        "measured_peak_kw": max(max(x["total0_w"] for x in intervals), max(x["total1_w"] for x in intervals)) / 1000.0 if intervals else 0.0,
+        "measured_peak_kw": max(
+            (max(x["total0_w"], x["total1_w"]) for x in intervals), default=0.0
+        ) / 1000.0,
         "min_soc_kwh": soc, "max_soc_kwh": soc,
         "starting_soc_kwh": starting_soc_kwh,
         "ending_soc_kwh": soc,
@@ -420,7 +422,8 @@ def make_sankey_chart(out_dir, summary, inverter_kw, battery_kwh, reserve_pct,
 
     charge_eff = 0.95
     discharge_eff = 0.95
-    total = lambda key: sum(m[key] for _, _, m in summary)
+    def total(key):
+        return sum(metrics[key] for _, _, metrics in summary)
 
     pv_kwh = total("pv_kwh")
     household_kwh = total("measured_non_geyser_kwh")
@@ -574,8 +577,8 @@ def make_sankey_chart(out_dir, summary, inverter_kw, battery_kwh, reserve_pct,
         flow_h = max(node_h - 2.0 * edge_inset, 0.1)
         cursor = (box["y1"] - edge_inset) if top else (box["y0"] + edge_inset)
         out = []
-        for value in values:
-            value = max(0.0, float(value))
+        for raw_value in values:
+            value = max(0.0, float(raw_value))
             fh = flow_h * (value / total_value)
             if fh <= 1e-10:
                 out.append(None)
@@ -775,7 +778,8 @@ def main():
     def avg(key):
         return sum(m[key] for _, _, m in summary) / n
 
-    total = lambda key: sum(m[key] for _, _, m in summary)
+    def total(key):
+        return sum(metrics[key] for _, _, metrics in summary)
 
     print("\n========================================")
     print("Solar Step 6 measured-load simulation — continuous battery SOC")

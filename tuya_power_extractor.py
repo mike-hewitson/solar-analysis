@@ -13,13 +13,11 @@ Reads Tuya credentials and database settings from config.ini in this directory.
 import argparse
 import configparser
 import csv
-import os
 import sys
 import time
 from datetime import datetime, timedelta
 from datetime import time as datetime_time
 from pathlib import Path
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
@@ -29,6 +27,7 @@ from solar_db import (
     database_label,
     sql_placeholder,
 )
+from solar_notifications import configured_topic, post_ntfy
 
 try:
     from tuya_connector import TuyaOpenAPI
@@ -162,8 +161,8 @@ def save_checkpoint(connection, endpoint):
 
 
 def notify_failure(exc, source_name, config):
-    """Send a best-effort ntfy alert when SOLAR_NTFY_TOPIC is configured."""
-    topic = os.environ.get("SOLAR_NTFY_TOPIC", "").strip()
+    """Send a best-effort ntfy alert using the shared topic configuration."""
+    topic = configured_topic()
     if not topic:
         print(
             "ntfy alert not sent: SOLAR_NTFY_TOPIC is not configured.",
@@ -178,13 +177,12 @@ def notify_failure(exc, source_name, config):
         f"Error: {exc}"
     )
     try:
-        response = requests.post(
-            f"https://ntfy.sh/{quote(topic, safe='')}",
-            data=message.encode("utf-8"),
-            headers={"Title": "Solar Tuya extraction failed", "Priority": "4"},
-            timeout=10,
+        post_ntfy(
+            "Solar Tuya extraction failed",
+            message,
+            topic=topic,
+            priority="4",
         )
-        response.raise_for_status()
         print("ntfy failure alert sent.", file=sys.stderr)
     except requests.RequestException as notify_error:
         print(f"ntfy failure alert could not be sent: {notify_error}", file=sys.stderr)

@@ -8,4 +8,5 @@ Type=oneshot
 User=piholeadmin
 Group=piholeadmin
 WorkingDirectory=/home/piholeadmin/solar-health-check
+EnvironmentFile=-/home/piholeadmin/.config/solar/solar.env
 ExecStart=/home/piholeadmin/solar-health-check/.venv/bin/python /home/piholeadmin/solar-health-check/solar_alert_check.py

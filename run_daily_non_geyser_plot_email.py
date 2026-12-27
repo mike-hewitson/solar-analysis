@@ -24,8 +24,8 @@ def healthcheck_url() -> str | None:
         lines = env_path.read_text().splitlines()
     except OSError:
         return None
-    for line in lines:
-        line = line.strip()
+    for raw_line in lines:
+        line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         key, separator, value = line.partition("=")

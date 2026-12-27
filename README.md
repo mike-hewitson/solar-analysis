@@ -364,23 +364,19 @@ Use this option for historical backfills; it does not move the catch-up cursor.
 
 ### Failure notification
 
-The extractor can send a failure alert to the existing ntfy topic. Set the
-`SOLAR_NTFY_TOPIC` environment variable before running it; the topic is not
-stored in the script or project files. Successful runs do not send a message.
-If the variable is unset, the extraction still runs normally and reports that
-failure alerts are not configured if a run fails.
-
-On the mini, the systemd wrapper reads `NTFY_TOPIC` from
-`~/.config/solar-db-backup/ntfy.env` and passes it to the extractor as
-`SOLAR_NTFY_TOPIC`. The topic value remains in that private environment file.
+The extractor uses the shared notification helper. It reads
+`SOLAR_NTFY_TOPIC` from the process environment first, then reads `NTFY_TOPIC`
+from `~/.config/solar-db-backup/ntfy.env`. Successful runs do not send a
+message. If no topic is configured, extraction still runs and reports that
+failure alerts are unavailable only if a run fails.
 
 ## Mini deployment and schedule
 
-The routine extractor runs on the Ubuntu Mac mini (`pihole`) from
-`~/solar-tuya-extractor`, using the mini's local PostgreSQL database. Its
+The routine extractor runs on the Ubuntu Mac mini from
+`~/solar-health-check`, using the mini's local PostgreSQL database. Its
 systemd oneshot service runs the extractor without arguments, and its timer
-runs hourly in `Africa/Johannesburg` time. The timer is
-persistent, so a run missed while the mini is off is started after it returns.
+runs hourly in `Africa/Johannesburg` time. The timer is persistent, so a run
+missed while the mini is off is started after it returns.
 
 The first catch-up on the mini completed successfully on 2026-10-13: 54 rows
 were inserted, 57 overlapping rows were updated, and the Tuya API reported no
@@ -398,11 +394,12 @@ sudo systemctl start solar-tuya-extractor.service
 Avoid starting a manual extractor run on the MacBook while a mini run is in
 progress. Both installations use the same PostgreSQL checkpoint and database.
 
-The mini runs the following daily jobs from `~/solar-health-check`, all using
-the local PostgreSQL database. Times are in `Africa/Johannesburg`:
+The mini runs the following scheduled jobs from `~/solar-health-check`, all
+using the local PostgreSQL database. Times are in `Africa/Johannesburg`:
 
 | Time | Job | Result |
 |---|---|---|
+| Every hour | `solar-tuya-extractor.timer` | Retrieves and upserts meter readings |
 | 22:00 | `solar-db-backup.timer` | Creates a PostgreSQL custom-format dump in `~/solar-backups/` |
 | 05:00 | `solar-health-check.timer` | Emails the database integrity and coverage report |
 | 05:05 | `solar-analysis.timer` | Rebuilds analysis tables silently; output is in the systemd journal |
@@ -446,6 +443,89 @@ the dashboard service.
 The systemd timers are persistent, so a scheduled run missed while the mini is
 off is started after it returns. The Tuya extractor remains on its separate
 hourly schedule.
+
+## Deploying the complete setup to a Mac mini
+
+The repository includes the Python dependencies, example configuration, all
+systemd service and timer definitions, and one deployment script. It targets
+an Ubuntu system with systemd and the `piholeadmin` service account. Use
+Python 3.11 or newer.
+
+Install the operating-system prerequisites on the mini:
+
+```bash
+sudo apt update
+sudo apt install python3 python3-venv postgresql postgresql-client msmtp curl
+```
+
+Deploy the code and create the example configuration without changing the
+currently installed systemd units:
+
+```bash
+cd ~/Documents/Solar
+./deploy_solar_stack_to_macmini.sh piholeadmin@192.168.1.41
+```
+
+The script creates `~/solar-health-check/config.ini` from
+`config.example.ini` only if that file does not already exist. It never copies
+or replaces `config.ini`. Fill it with the existing Tuya identifiers and solar
+settings. Keep database passwords in the private environment file instead of
+`config.ini`.
+
+Create `~/.config/solar/solar.env` on the mini with the database password and
+any database overrides needed by `solar_db.py`:
+
+```text
+SOLAR_DB_BACKEND=postgres
+SOLAR_DB_NAME=solar_meter
+SOLAR_DB_USER=solar_app
+SOLAR_DB_HOST=localhost
+SOLAR_DB_PORT=5432
+SOLAR_DB_PASSWORD=SET_LOCALLY
+SOLAR_BACKUP_DIR=/home/piholeadmin/solar-backups
+```
+
+Protect that file with `chmod 600`. Keep the ntfy topic in
+`~/.config/solar-db-backup/ntfy.env`, the mail account in `~/.msmtprc`, and
+Healthchecks.io URLs in `~/.config/solar-heartbeats/solar.env`. Those private
+files are not part of this repository. The Healthchecks file is optional.
+
+For a new PostgreSQL installation, create the application role and database,
+then restore a verified backup:
+
+```bash
+sudo -u postgres createuser --login --pwprompt solar_app
+sudo -u postgres createdb --owner=solar_app solar_meter
+pg_restore --no-owner --username=solar_app --dbname=solar_meter /path/to/verified-backup.dump
+```
+
+Use the same password in `solar.env`; `pg_restore` will prompt unless you have
+configured a private `.pgpass`. The application does not create or migrate the
+meter database schema during deployment.
+
+After the database and private credentials are ready, install the unit files,
+reload systemd and enable the complete schedule:
+
+```bash
+./deploy_solar_stack_to_macmini.sh piholeadmin@192.168.1.41 --enable
+```
+
+The `--enable` step starts the dashboard service and enables all timers. A
+persistent timer may run promptly if its scheduled time was missed while the
+mini was offline.
+
+The deployment script backs up existing project files and unit sources under
+`~/solar-health-check/backups/` before replacing them. It copies no database,
+report output, credentials, or database schema.
+
+For repeatable local quality checks, install the pinned development tools and
+run Ruff plus the test suite:
+
+```bash
+./.venv/bin/python -m pip install -r requirements-dev.txt
+./.venv/bin/ruff check .
+./.venv/bin/python -m unittest discover -s tests -v
+```
 
 The extractor, backup, health check, analysis and report jobs each send a
 `/start` ping before running, a success ping after a successful run, and `/fail`

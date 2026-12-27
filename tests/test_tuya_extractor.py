@@ -4,6 +4,7 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import solar_analysis
 import tuya_power_extractor as extractor
 
 TZ = ZoneInfo("Africa/Johannesburg")
@@ -108,6 +109,87 @@ class TuyaExtractorTests(unittest.TestCase):
 
         self.assertEqual(loaded, endpoint)
         self.assertEqual(values, [("tuya_extractor_checkpoint_sast", endpoint.isoformat())])
+
+    def test_extraction_load_and_analysis_match_known_daily_energy(self):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript("""
+            CREATE TABLE meter_readings (
+                id INTEGER PRIMARY KEY,
+                timestamp_sast TEXT UNIQUE,
+                reading_date TEXT,
+                power_a_w REAL,
+                power_b_w REAL,
+                source_file TEXT
+            );
+            CREATE TABLE extraction_runs (
+                id INTEGER PRIMARY KEY,
+                source_file TEXT,
+                started_at TEXT,
+                completed_at TEXT,
+                rows_read INTEGER,
+                rows_inserted INTEGER,
+                rows_updated INTEGER,
+                rows_rejected INTEGER,
+                status TEXT,
+                notes TEXT
+            );
+            CREATE TABLE database_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """)
+        start = datetime(2026, 1, 1, tzinfo=TZ)
+        sample_seconds = 240
+        timestamps = [
+            int((start.timestamp() + sample_seconds * index) * 1000)
+            for index in range(24 * 60 // 4 + 1)
+        ]
+        channels = {
+            "power_a": [(stamp, 1000.0) for stamp in timestamps],
+            "power_b": [(stamp, 500.0) for stamp in timestamps],
+        }
+        rows = extractor.combine(channels["power_a"], channels["power_b"])
+        source_name = "synthetic Tuya parity fixture"
+        endpoint = datetime(2026, 1, 2, tzinfo=TZ)
+
+        try:
+            with (
+                patch.object(extractor, "sql_placeholder", return_value="?"),
+                patch.object(solar_analysis, "database_backend", return_value="sqlite"),
+            ):
+                inserted, updated = extractor.store_readings(connection, rows, source_name)
+                extractor.record_run(
+                    connection,
+                    source_name,
+                    "2026-01-02T00:05:00+02:00",
+                    "2026-01-02T00:05:01+02:00",
+                    len(rows), inserted, updated, 0, "success", "synthetic fixture",
+                )
+                extractor.save_checkpoint(connection, endpoint)
+                solar_analysis.create_schema(connection, 20.0)
+                solar_analysis.populate_daily(connection)
+                solar_analysis.populate_hourly(connection)
+            daily = connection.execute(
+                """SELECT reading_count, is_complete_day, total_energy_kwh,
+                          geyser_energy_kwh, non_geyser_energy_kwh
+                   FROM daily_load_summary WHERE reading_date = '2026-01-01'"""
+            ).fetchone()
+            hourly = connection.execute(
+                """SELECT COUNT(*), MIN(avg_total_energy_kwh), MAX(avg_total_energy_kwh),
+                          MIN(avg_geyser_energy_kwh), MAX(avg_geyser_energy_kwh)
+                   FROM hourly_load_profile"""
+            ).fetchone()
+            reading_count = connection.execute("SELECT COUNT(*) FROM meter_readings").fetchone()[0]
+        finally:
+            connection.close()
+
+        self.assertEqual((inserted, updated, reading_count), (len(rows), 0, len(rows)))
+        self.assertEqual(daily[0:2], (360, 1))
+        self.assertAlmostEqual(daily[2], 24.0, places=6)
+        self.assertAlmostEqual(daily[3], 12.0, places=6)
+        self.assertAlmostEqual(daily[4], 12.0, places=6)
+        self.assertEqual(hourly[0], 24)
+        self.assertAlmostEqual(hourly[1], 1.0, places=6)
+        self.assertAlmostEqual(hourly[2], 1.0, places=6)
+        self.assertAlmostEqual(hourly[3], 0.5, places=6)
+        self.assertAlmostEqual(hourly[4], 0.5, places=6)
 
 
 if __name__ == "__main__":

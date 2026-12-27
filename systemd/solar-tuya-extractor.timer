@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Tuya solar meter extraction every hour
+
+[Timer]
+OnCalendar=*-*-* *:00:00 Africa/Johannesburg
+Persistent=true
+Unit=solar-tuya-extractor.service
+
+[Install]
+WantedBy=timers.target
